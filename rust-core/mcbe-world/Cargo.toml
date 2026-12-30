@@ -1,0 +1,10 @@
+[package]
+name = "mcbe-world"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mcbe-leveldb = { path = "../mcbe-leveldb" }
+mcbe-nbt = { path = "../mcbe-nbt" }
+serde.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,14 @@
+[package]
+name = "mcbe-render"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mcbe-leveldb = { path = "../mcbe-leveldb" }
+mcbe-world = { path = "../mcbe-world" }
+lru.workspace = true
+rayon.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+mcbe-nbt = { path = "../mcbe-nbt" }

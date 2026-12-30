@@ -1,0 +1,10 @@
+[package]
+name = "mcbe-leveldb"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+flate2.workspace = true
+lru.workspace = true
+snap.workspace = true
+thiserror.workspace = true

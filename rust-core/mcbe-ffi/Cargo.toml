@@ -1,0 +1,21 @@
+[package]
+name = "mcbe-ffi"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "mcbe_ffi"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+mcbe-leveldb = { path = "../mcbe-leveldb" }
+mcbe-nbt = { path = "../mcbe-nbt" }
+mcbe-world = { path = "../mcbe-world" }
+mcbe-render = { path = "../mcbe-render" }
+jni.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger.workspace = true
