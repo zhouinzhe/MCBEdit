@@ -14,12 +14,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Card
+import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -49,6 +50,8 @@ fun WorldSettingsScreen(
     vm: EditorViewModel,
 ) {
     val ws = state.worldSettings ?: return
+    val showWarnings = state.appPreferences.showDangerWarnings
+
     var draft by remember(ws) { mutableStateOf(ws) }
     var spawnX by remember(ws) { mutableStateOf(ws.spawnX.toString()) }
     var spawnY by remember(ws) { mutableStateOf(ws.spawnY.toString()) }
@@ -92,7 +95,7 @@ fun WorldSettingsScreen(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Card(modifier = Modifier.fillMaxWidth()) {
+            ElevatedCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("基本信息", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     OutlinedTextField(
@@ -109,6 +112,13 @@ fun WorldSettingsScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (showWarnings || draft.seed != ws.seed) {
+                        DangerWarningBanner(
+                            title = "修改种子注意事项",
+                            message = "更改世界种子不会重建已生成的区块，新探索区域将按新种子生成，导致新旧区块交界处出现垂直断崖或生物群系突变。",
+                            severity = if (draft.seed != ws.seed) CautionSeverity.HIGH else CautionSeverity.MEDIUM,
+                        )
+                    }
                     Text("默认游戏模式", style = MaterialTheme.typography.labelMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(0 to "生存", 1 to "创造", 2 to "冒险").forEach { (gm, lbl) ->
@@ -137,7 +147,7 @@ fun WorldSettingsScreen(
                 }
             }
 
-            Card(modifier = Modifier.fillMaxWidth()) {
+            ElevatedCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("出生点与时间", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -145,7 +155,7 @@ fun WorldSettingsScreen(
                             value = spawnX,
                             onValueChange = {
                                 spawnX = it
-                                it.toIntOrNull()?.let { v -> draft = draft.copy(spawnX = v) }
+                                it.trim().toIntOrNull()?.let { v -> draft = draft.copy(spawnX = v) }
                             },
                             label = { Text("Spawn X") },
                             singleLine = true,
@@ -155,7 +165,7 @@ fun WorldSettingsScreen(
                             value = spawnY,
                             onValueChange = {
                                 spawnY = it
-                                it.toIntOrNull()?.let { v -> draft = draft.copy(spawnY = v) }
+                                it.trim().toIntOrNull()?.let { v -> draft = draft.copy(spawnY = v) }
                             },
                             label = { Text("Spawn Y") },
                             singleLine = true,
@@ -165,11 +175,18 @@ fun WorldSettingsScreen(
                             value = spawnZ,
                             onValueChange = {
                                 spawnZ = it
-                                it.toIntOrNull()?.let { v -> draft = draft.copy(spawnZ = v) }
+                                it.trim().toIntOrNull()?.let { v -> draft = draft.copy(spawnZ = v) }
                             },
                             label = { Text("Spawn Z") },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (showWarnings) {
+                        DangerWarningBanner(
+                            title = "出生点高度提醒",
+                            message = "修改出生点时请确保 Y 高度位于安全地表或空旷处，避免重生时卡在实心方块中窒息或高空坠落。",
+                            severity = CautionSeverity.INFO,
                         )
                     }
                     OutlinedTextField(
@@ -191,14 +208,20 @@ fun WorldSettingsScreen(
                 }
             }
 
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            ElevatedCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("成就与游戏规则 (Gamerules)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(4.dp))
+                    if (showWarnings || draft.commandsEnabled || draft.gameType == 1) {
+                        DangerWarningBanner(
+                            title = "Xbox 成就解锁注意事项",
+                            message = "开启作弊 (commandsEnabled) 或将默认模式设为创造会导致该存档永久失去 Xbox 成就资格。若需恢复成就，请同时保持生存模式、关闭作弊并关闭「已开过创造标记」。",
+                            severity = if (draft.commandsEnabled || draft.gameType == 1) CautionSeverity.MEDIUM else CautionSeverity.INFO,
+                        )
+                    }
                     RuleSwitch("启用作弊 (commandsEnabled)", draft.commandsEnabled) {
                         draft = draft.copy(commandsEnabled = it)
                     }
-                    RuleSwitch("已开过创造标记（关闭可恢复成就资格）", draft.hasBeenLoadedInCreative) {
+                    RuleSwitch("已开过创造标记 (hasBeenLoadedInCreative)", draft.hasBeenLoadedInCreative) {
                         draft = draft.copy(hasBeenLoadedInCreative = it)
                     }
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
@@ -230,14 +253,23 @@ fun WorldSettingsScreen(
                         value = tickSpeed,
                         onValueChange = {
                             tickSpeed = it
-                            it.toIntOrNull()?.let { v -> draft = draft.copy(randomTickSpeed = v) }
+                            it.trim().toIntOrNull()?.let { v -> draft = draft.copy(randomTickSpeed = v) }
                         },
-                        label = { Text("随机刻速度 (randomtickspeed)") },
+                        label = { Text("随机刻速度 (randomtickspeed，默认 1)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                     )
+                    val tickVal = tickSpeed.trim().toIntOrNull() ?: draft.randomTickSpeed
+                    if (showWarnings || tickVal > 10 || tickVal < 0) {
+                        DangerWarningBanner(
+                            title = if (tickVal > 100 || tickVal < 0) "高危：随机刻速度异常！" else "随机刻速度性能提示",
+                            message = "原版默认值为 1。数值过高（如 >100）会导致火焰/藤蔓/作物瞬间爆发、TPS 归零卡死甚至无法重新进入存档！",
+                            severity = if (tickVal > 100 || tickVal < 0) CautionSeverity.HIGH else CautionSeverity.MEDIUM,
+                        )
+                    }
                 }
             }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }

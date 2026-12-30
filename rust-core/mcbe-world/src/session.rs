@@ -68,6 +68,8 @@ pub struct WorldSession {
     redo_stack: Vec<DraftSnapshot>,
     /// Pre-indexed set of generated `(cx, cz)` chunks per dimension for O(1) empty-chunk skipping.
     chunk_index: BTreeMap<Dimension, HashSet<(i32, i32)>>,
+    /// Pre-indexed list of valid player LevelDB keys (`~local_player` first, then `player_server_*`).
+    player_keys: Vec<Vec<u8>>,
 }
 
 impl WorldSession {
@@ -92,6 +94,7 @@ impl WorldSession {
         let level_dat = read_level_dat(&ld_bytes)?;
         let db = LevelDb::open(&db_dir)?;
         let chunk_index = Self::build_chunk_index(&db);
+        let player_keys = Self::build_player_index(&db);
 
         Ok(Self {
             world_dir,
@@ -102,7 +105,21 @@ impl WorldSession {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             chunk_index,
+            player_keys,
         })
+    }
+
+    fn build_player_index(db: &LevelDb) -> Vec<Vec<u8>> {
+        let mut keys = Vec::new();
+        if db.get(LOCAL_PLAYER_KEY).ok().flatten().is_some() {
+            keys.push(LOCAL_PLAYER_KEY.to_vec());
+        }
+        if let Ok(mut server_keys) = db.list_keys_matching(|k| k.starts_with(PLAYER_SERVER_PREFIX)) {
+            server_keys.sort();
+            server_keys.dedup();
+            keys.extend(server_keys);
+        }
+        keys
     }
 
     fn build_chunk_index(db: &LevelDb) -> BTreeMap<Dimension, HashSet<(i32, i32)>> {
@@ -198,7 +215,6 @@ impl WorldSession {
 
     pub fn summary(&self) -> Result<WorldSummaryDto> {
         let settings = read_world_settings(&self.level_dat);
-        let players = self.list_players()?;
         let dirty_changes = self.pending_kv.len() + if self.level_dat_dirty { 1 } else { 0 };
         Ok(WorldSummaryDto {
             world_dir: self.world_dir.to_string_lossy().into_owned(),
@@ -211,7 +227,7 @@ impl WorldSession {
             spawn_x: settings.spawn_x,
             spawn_y: settings.spawn_y,
             spawn_z: settings.spawn_z,
-            player_count: players.len(),
+            player_count: self.player_keys.len(),
             dirty_changes,
             can_undo: !self.undo_stack.is_empty(),
             can_redo: !self.redo_stack.is_empty(),
@@ -230,21 +246,15 @@ impl WorldSession {
     }
 
     pub fn list_players(&self) -> Result<Vec<PlayerSummaryDto>> {
-        let mut keys = Vec::new();
-        if self.get_effective(LOCAL_PLAYER_KEY)?.is_some() {
-            keys.push(LOCAL_PLAYER_KEY.to_vec());
-        }
-        let server_players = self.db.scan_prefix(PLAYER_SERVER_PREFIX)?;
-        for (k, _) in server_players {
-            if self.get_effective(&k)?.is_some() {
-                keys.push(k);
-            }
-        }
-        let mut out = Vec::new();
-        for k in keys {
-            if let Some(raw) = self.get_effective(&k)? {
+        let mut out = Vec::with_capacity(self.player_keys.len());
+        for k in &self.player_keys {
+            if let Some(raw) = self.get_effective(k)? {
                 if let Ok((_, comp)) = read_le_root(&raw) {
-                    let key_str = String::from_utf8_lossy(&k).into_owned();
+                    // Filter out non-entity lookup stub keys that lack both Pos and Inventory
+                    if comp.get("Pos").is_none() && comp.get("Inventory").is_none() {
+                        continue;
+                    }
+                    let key_str = String::from_utf8_lossy(k).into_owned();
                     out.push(read_player_summary(&key_str, &comp));
                 }
             }

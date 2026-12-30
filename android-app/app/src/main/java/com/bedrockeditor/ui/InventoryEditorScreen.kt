@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +32,9 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -43,6 +47,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
@@ -62,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,6 +77,8 @@ import com.bedrockeditor.bridge.EnchantmentItem
 import com.bedrockeditor.bridge.ItemSlot
 import com.bedrockeditor.bridge.NativeWorldBridge
 import com.bedrockeditor.bridge.PlayerProfile
+import com.bedrockeditor.bridge.PlayerSummary
+import kotlin.math.roundToInt
 
 private enum class SlotContainerKind {
     INVENTORY,
@@ -129,14 +137,16 @@ fun InventoryEditorScreen(
     var draft by remember(normalizedProfile) { mutableStateOf(normalizedProfile) }
     var activeTab by remember { mutableIntStateOf(0) }
     var editingSlot by remember { mutableStateOf<Pair<SlotContainerKind, Int>?>(null) }
+    var showPlayerPicker by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var onlyNonEmpty by remember { mutableStateOf(false) }
+    val showDangerWarnings = state.appPreferences.showDangerWarnings
 
     BackHandler {
-        if (editingSlot != null) {
-            editingSlot = null
-        } else {
-            vm.navigateTo(AppScreen.WORKBENCH)
+        when {
+            showPlayerPicker -> showPlayerPicker = false
+            editingSlot != null -> editingSlot = null
+            else -> vm.navigateTo(AppScreen.WORKBENCH)
         }
     }
 
@@ -193,19 +203,13 @@ fun InventoryEditorScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
+            // Fixed single-row player selector bar prevents layout collapse even with 100+ server players
             if (state.players.size > 1) {
-                FlowRow(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    state.players.forEach { p ->
-                        FilterChip(
-                            selected = p.key == draft.key,
-                            onClick = { vm.openInventoryEditor(p.key) },
-                            label = { Text(p.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        )
-                    }
-                }
+                PlayerSelectorBar(
+                    currentPlayer = draft,
+                    totalPlayers = state.players.size,
+                    onOpenPicker = { showPlayerPicker = true },
+                )
             }
 
             // Concise single-line M3 PrimaryTabRow prevents uneven wrapping on narrow phones
@@ -342,11 +346,31 @@ fun InventoryEditorScreen(
                     }
 
                     3 -> {
-                        PlayerStatsForm(draft = draft, onChange = { draft = it })
+                        PlayerStatsForm(
+                            draft = draft,
+                            showDangerWarnings = showDangerWarnings,
+                            onChange = { draft = it },
+                        )
                     }
                 }
                 Spacer(Modifier.height(24.dp))
             }
+        }
+    }
+
+    // Searchable ModalBottomSheet for switching players smoothly even on 100+ player multiplayer saves
+    if (showPlayerPicker) {
+        ModalBottomSheet(onDismissRequest = { showPlayerPicker = false }) {
+            PlayerPickerSheetContent(
+                players = state.players,
+                selectedKey = draft.key,
+                onSelect = { chosen ->
+                    showPlayerPicker = false
+                    if (chosen.key != draft.key) {
+                        vm.openInventoryEditor(chosen.key)
+                    }
+                },
+            )
         }
     }
 
@@ -361,6 +385,7 @@ fun InventoryEditorScreen(
 
         ItemSlotEditorDialog(
             initialSlot = currentSlot.copy(slot = index),
+            showDangerWarnings = showDangerWarnings,
             onDismiss = { editingSlot = null },
             onApply = { updatedSlot ->
                 val fixed = updatedSlot.copy(slot = index)
@@ -381,6 +406,253 @@ fun InventoryEditorScreen(
                 editingSlot = null
             },
         )
+    }
+}
+
+private fun dimensionLabel(dim: Int): String = when (dim) {
+    0 -> "主世界"
+    1 -> "下界"
+    2 -> "末地"
+    else -> "维度 $dim"
+}
+
+@Composable
+private fun PlayerSelectorBar(
+    currentPlayer: PlayerProfile,
+    totalPlayers: Int,
+    onOpenPicker: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clickable(onClick = onOpenPicker),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    imageVector = if (currentPlayer.key == "~local_player") Icons.Default.Person else Icons.Default.People,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = currentPlayer.displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${dimensionLabel(currentPlayer.dimension)} · (${currentPlayer.posX.roundToInt()}, ${currentPlayer.posY.roundToInt()}, ${currentPlayer.posZ.roundToInt()})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "切换 ($totalPlayers)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                    )
+                    Icon(
+                        Icons.Default.ExpandMore,
+                        contentDescription = "展开玩家列表",
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerPickerSheetContent(
+    players: List<PlayerSummary>,
+    selectedKey: String,
+    onSelect: (PlayerSummary) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(players, query) {
+        val q = query.trim()
+        val list = if (q.isEmpty()) {
+            players
+        } else {
+            players.filter { p ->
+                p.displayName.contains(q, ignoreCase = true) ||
+                    p.key.contains(q, ignoreCase = true) ||
+                    dimensionLabel(p.dimension).contains(q, ignoreCase = true) ||
+                    "${p.posX.roundToInt()},${p.posZ.roundToInt()}".contains(q)
+            }
+        }
+        // Always keep ~local_player pinned at the top
+        list.sortedBy { if (it.key == "~local_player") 0 else 1 }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "选择存档玩家 (共 ${players.size} 人)",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            if (query.isNotBlank()) {
+                Text(
+                    "匹配 ${filtered.size} 人",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("按玩家名 / UUID / 维度 / 坐标搜索") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = "" }) {
+                        Icon(Icons.Default.Close, contentDescription = "清除", modifier = Modifier.size(18.dp))
+                    }
+                }
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        if (filtered.isEmpty()) {
+            EmptyFilterHint("未找到匹配的玩家记录")
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(filtered, key = { it.key }) { p ->
+                    val isSelected = p.key == selectedKey
+                    val isLocal = p.key == "~local_player"
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        },
+                        border = if (isSelected) {
+                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                        } else {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(p) },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = p.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (isLocal) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.primary,
+                                        ) {
+                                            Text(
+                                                "房主",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                if (!isLocal) {
+                                    Text(
+                                        text = p.key,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Text(
+                                    text = "${dimensionLabel(p.dimension)} · 坐标 (${p.posX.roundToInt()}, ${p.posY.roundToInt()}, ${p.posZ.roundToInt()})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (isSelected) {
+                                Spacer(Modifier.width(8.dp))
+                                Icon(
+                                    Icons.Default.Check,
+                                    contentDescription = "当前选中",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -669,6 +941,7 @@ private fun SlotGrid(
 @Composable
 private fun PlayerStatsForm(
     draft: PlayerProfile,
+    showDangerWarnings: Boolean,
     onChange: (PlayerProfile) -> Unit,
 ) {
     // Key strictly on draft.key so typing '-', '.', or deleting digits NEVER resets input mid-edit!
@@ -678,6 +951,15 @@ private fun PlayerStatsForm(
     var level by remember(draft.key) { mutableStateOf(draft.playerLevel.toString()) }
     var health by remember(draft.key) { mutableStateOf(draft.health.toString()) }
     var hunger by remember(draft.key) { mutableStateOf(draft.hunger.toString()) }
+
+    val unsafeYReason = when {
+        draft.dimension == 0 && draft.posY < -64f -> "主世界 Y < -64 位于虚空下方，进游戏将直接跌落虚空死亡！"
+        draft.dimension == 1 && draft.posY >= 127f -> "下界 Y ≥ 127 位于基岩顶之上，基岩版无法在顶层放置方块，生存模式极易被困死！"
+        draft.dimension == 1 && draft.posY < 1f -> "下界 Y < 1 位于底层基岩下方，可能直接坠入虚空！"
+        draft.dimension == 2 && draft.posY < 0f -> "末地 Y < 0 位于虚空区域，进游戏会立即掉入虚空！"
+        draft.posY > 320f -> "Y > 320 超出建筑高度上限，无鞘翅或缓降时落地可能致死。"
+        else -> null
+    }
 
     ElevatedCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -724,6 +1006,20 @@ private fun PlayerStatsForm(
                 }
             }
 
+            if (unsafeYReason != null) {
+                DangerWarningBanner(
+                    title = "高危坐标警告",
+                    message = unsafeYReason,
+                    severity = CautionSeverity.HIGH,
+                )
+            } else if (showDangerWarnings) {
+                DangerWarningBanner(
+                    title = "坐标与跨维度传送注意事项",
+                    message = "直接修改 X/Y/Z 或切换维度不会自动检测脚下方块，若目标位置为实心方块、岩浆海或悬崖上方，进游戏可能导致窒息或摔死。建议先在地图查看地表 Y 值，或优先开启安全高度。",
+                    severity = CautionSeverity.MEDIUM,
+                )
+            }
+
             HorizontalDivider()
             Text("角色属性与游戏模式", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -767,6 +1063,13 @@ private fun PlayerStatsForm(
                     )
                 }
             }
+            if (showDangerWarnings && draft.gameMode == 1) {
+                DangerWarningBanner(
+                    title = "切换个人创造模式提示",
+                    message = "以创造模式进入世界时，基岩版会自动把 level.dat 中的 hasBeenLoadedInCreative 置为 true，可能导致 Xbox 成就被锁定。",
+                    severity = CautionSeverity.INFO,
+                )
+            }
         }
     }
 }
@@ -774,6 +1077,7 @@ private fun PlayerStatsForm(
 @Composable
 private fun ItemSlotEditorDialog(
     initialSlot: ItemSlot,
+    showDangerWarnings: Boolean,
     onDismiss: () -> Unit,
     onApply: (ItemSlot) -> Unit,
 ) {
@@ -791,6 +1095,13 @@ private fun ItemSlotEditorDialog(
     var editingNestedIdx by remember { mutableStateOf<Int?>(null) }
 
     val enchMap = remember { NativeWorldBridge.enchantmentCatalog.associateBy { it.id } }
+    val parsedCount = countText.trim().toIntOrNull() ?: 1
+    val parsedDamage = damageText.trim().toIntOrNull() ?: 0
+    val hasExtremeEnchant = enchantments.any { it.level > 100 }
+    val hasOverVanillaEnchant = enchantments.any { ench ->
+        val maxV = enchMap[ench.id]?.maxVanillaLevel ?: 5
+        ench.level > maxV
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -836,6 +1147,22 @@ private fun ItemSlotEditorDialog(
                         AssistChip(onClick = { damageText = "0" }, label = { Text("满耐久修复") })
                     }
                 }
+
+                if (parsedCount > 64) {
+                    DangerWarningBanner(
+                        title = "超限堆叠警告 (数量 > 64)",
+                        message = "基岩版原生最大堆叠通常为 64（工具/装备为 1）。超限堆叠在移动格子、丢弃或重启后可能被游戏自动截断、拆散或吞掉。",
+                        severity = CautionSeverity.HIGH,
+                    )
+                }
+                if (parsedDamage < 0 && showDangerWarnings) {
+                    DangerWarningBanner(
+                        title = "负损耗值注意",
+                        message = "Damage 为负数时部分物品材质或耐久条可能显示异常，建议优先开启下方「无法破坏 (Unbreakable)」。",
+                        severity = CautionSeverity.MEDIUM,
+                    )
+                }
+
                 OutlinedTextField(
                     value = customName,
                     onValueChange = { customName = it },
@@ -871,6 +1198,19 @@ private fun ItemSlotEditorDialog(
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Text("添加附魔")
                     }
+                }
+                if (hasExtremeEnchant) {
+                    DangerWarningBanner(
+                        title = "超高附魔等级风险 (Lv > 100)",
+                        message = "极高附魔（如时运/抢夺/击退/荆棘 32767 级）触发时会瞬间生成海量掉落物或溢出伤害计算，极易导致游戏严重卡顿、闪退甚至存档区块卡死，建议先备份！",
+                        severity = CautionSeverity.HIGH,
+                    )
+                } else if (hasOverVanillaEnchant && showDangerWarnings) {
+                    DangerWarningBanner(
+                        title = "超原版上限附魔提示",
+                        message = "当前包含超过原版等级上限的附魔，在联机/领域服中可能被反作弊清除或显示异常。",
+                        severity = CautionSeverity.MEDIUM,
+                    )
                 }
                 enchantments.forEachIndexed { idx, ench ->
                     val def = enchMap[ench.id]
@@ -977,6 +1317,7 @@ private fun ItemSlotEditorDialog(
 
     if (showEnchantPicker) {
         AddEnchantmentDialog(
+            showDangerWarnings = showDangerWarnings,
             onAdd = { id, lvl ->
                 enchantments = enchantments.filterNot { it.id == id } + EnchantmentItem(id, lvl)
                 showEnchantPicker = false
@@ -990,6 +1331,7 @@ private fun ItemSlotEditorDialog(
         if (child != null) {
             ItemSlotEditorDialog(
                 initialSlot = child,
+                showDangerWarnings = showDangerWarnings,
                 onDismiss = { editingNestedIdx = null },
                 onApply = { updated ->
                     nestedItems = nestedItems.toMutableList().also { it[nIdx] = updated }.filterNot { it.isEmpty }
@@ -1055,6 +1397,7 @@ private fun ItemCatalogPickerDialog(
 
 @Composable
 private fun AddEnchantmentDialog(
+    showDangerWarnings: Boolean,
     onAdd: (Int, Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1062,6 +1405,9 @@ private fun AddEnchantmentDialog(
     var search by remember { mutableStateOf("") }
     var selectedId by remember { mutableIntStateOf(defs.first().id) }
     var levelText by remember { mutableStateOf("5") }
+
+    val selectedDef = remember(selectedId) { defs.firstOrNull { it.id == selectedId } }
+    val parsedLevel = levelText.trim().toIntOrNull() ?: 1
 
     val filtered = remember(search) {
         if (search.isBlank()) defs
@@ -1093,6 +1439,19 @@ private fun AddEnchantmentDialog(
                         modifier = Modifier.weight(1f),
                     )
                     AssistChip(onClick = { levelText = "32767" }, label = { Text("32767") })
+                }
+                if (parsedLevel > 100) {
+                    DangerWarningBanner(
+                        title = "极高附魔风险警告",
+                        message = "32767 级时运/抢夺挖矿或杀怪会瞬间爆出数万掉落物导致崩溃卡死；建议重要存档先创建备份。",
+                        severity = CautionSeverity.HIGH,
+                    )
+                } else if (showDangerWarnings && selectedDef != null && parsedLevel > selectedDef.maxVanillaLevel) {
+                    DangerWarningBanner(
+                        title = "超出原版上限 (${selectedDef.zhName} 原版最高 ${selectedDef.maxVanillaLevel} 级)",
+                        message = "超限附魔在单人存档通常生效，但进入部分多人服务器可能被自动还原或触发拦截。",
+                        severity = CautionSeverity.MEDIUM,
+                    )
                 }
                 LazyColumn(modifier = Modifier.heightIn(max = 220.dp)) {
                     items(filtered, key = { it.id }) { def ->

@@ -9,6 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -33,8 +34,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.bedrockeditor.storage.AppThemeMode
 import com.bedrockeditor.storage.SandboxWorldEntry
 import com.bedrockeditor.ui.AppScreen
+import com.bedrockeditor.ui.AppSettingsScreen
 import com.bedrockeditor.ui.EditorViewModel
 import com.bedrockeditor.ui.HomeScreen
 import com.bedrockeditor.ui.InventoryEditorScreen
@@ -80,8 +83,17 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         setContent {
-            BedrockEditorTheme {
-                val state by vm.state.collectAsState()
+            val state by vm.state.collectAsState()
+            val darkTheme = when (state.appPreferences.themeMode) {
+                AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+            }
+
+            BedrockEditorTheme(
+                darkTheme = darkTheme,
+                dynamicColor = state.appPreferences.dynamicColor,
+            ) {
                 val snackbarHostState = remember { SnackbarHostState() }
                 var lastHomeBackMs by remember { mutableLongStateOf(0L) }
 
@@ -144,6 +156,7 @@ class MainActivity : ComponentActivity() {
                             AppScreen.WORLD_SETTINGS -> WorldSettingsScreen(state = state, vm = vm)
                             AppScreen.NBT_TREE -> NbtTreeEditorScreen(state = state, vm = vm)
                             AppScreen.SEED_FINDER -> SeedFinderScreen(state = state, vm = vm)
+                            AppScreen.APP_SETTINGS -> AppSettingsScreen(state = state, vm = vm)
                         }
 
                         SnackbarHost(

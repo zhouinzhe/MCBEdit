@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Only used when the user explicitly opens the online ChunkBase Seed Map tab -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
         android:name=".BedrockEditorApp"
         android:allowBackup="false"

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -137,14 +138,16 @@ fun HomeScreen(
                 },
                 actions = {
                     FilledTonalIconButton(onClick = { vm.openSeedFinder(fromWorkbench = false) }) {
-                        Icon(Icons.Default.Explore, contentDescription = "种子与遗迹查询")
+                        Icon(Icons.Default.Explore, contentDescription = "种子地图 / ChunkBase")
                     }
-                    Spacer(Modifier.width(2.dp))
                     IconButton(onClick = { vm.setShowDiagnostics(true) }) {
                         Icon(Icons.Default.Security, contentDescription = "SukiSU Nova / Root 诊断")
                     }
                     IconButton(onClick = onImportMcworld) {
                         Icon(Icons.Default.Download, contentDescription = "导入 .mcworld")
+                    }
+                    IconButton(onClick = { vm.openAppSettings(fromWorkbench = false) }) {
+                        Icon(Icons.Default.Settings, contentDescription = "应用全局设置")
                     }
                 },
             )

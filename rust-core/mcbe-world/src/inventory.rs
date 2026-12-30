@@ -417,16 +417,26 @@ fn set_attribute(player: &mut NbtCompound, attr_name: &str, val: f32) {
     }
 }
 
+fn format_player_display_name(key: &str) -> String {
+    if key == "~local_player" {
+        return "本地玩家 (~local_player)".to_string();
+    }
+    if let Some(rest) = key.strip_prefix("player_server_") {
+        if rest.len() > 14 {
+            let head = &rest[..6];
+            let tail = &rest[rest.len() - 4..];
+            return format!("联机玩家 ({head}…{tail})");
+        }
+        return format!("联机玩家 ({rest})");
+    }
+    key.to_string()
+}
+
 pub fn read_player_summary(key: &str, player: &NbtCompound) -> PlayerSummaryDto {
     let (pos_x, pos_y, pos_z) = get_pos(player);
-    let display_name = if key == "~local_player" {
-        "本地玩家 (~local_player)".to_string()
-    } else {
-        key.to_string()
-    };
     PlayerSummaryDto {
         key: key.to_string(),
-        display_name,
+        display_name: format_player_display_name(key),
         dimension: player.get_int("DimensionId").unwrap_or(0),
         pos_x,
         pos_y,
@@ -436,15 +446,10 @@ pub fn read_player_summary(key: &str, player: &NbtCompound) -> PlayerSummaryDto 
 
 pub fn read_player_profile(key: &str, player: &NbtCompound) -> PlayerProfileDto {
     let (pos_x, pos_y, pos_z) = get_pos(player);
-    let display_name = if key == "~local_player" {
-        "本地玩家 (~local_player)".to_string()
-    } else {
-        key.to_string()
-    };
 
     PlayerProfileDto {
         key: key.to_string(),
-        display_name,
+        display_name: format_player_display_name(key),
         pos_x,
         pos_y,
         pos_z,

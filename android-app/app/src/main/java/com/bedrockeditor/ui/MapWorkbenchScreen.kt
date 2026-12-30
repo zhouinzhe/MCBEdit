@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,7 +19,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -32,6 +36,7 @@ import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Menu
@@ -40,12 +45,14 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -78,30 +85,39 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.bedrockeditor.bridge.BlockInspect
+import com.bedrockeditor.bridge.NativeWorldBridge
+import com.bedrockeditor.bridge.StructureLocation
 import com.bedrockeditor.storage.SandboxWorldEntry
+import com.bedrockeditor.storage.SeedMapMode
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
  * Material 3 MCBEdit top-down map workbench with:
  * - Authentic 1:1 block-to-pixel close-up (LOD 0) + zoomed-out downsampled LOD 1/2 for performance
  * - Side-effect-free Canvas + center-out viewport scheduler + parent-LOD seamless fallback
- * - Integrated Bedrock Seed/Structure Finder diamond pins overlay
- * - Full Android Back button/gesture interception (drawer -> sheet -> unsaved-changes guard -> Home)
+ * - Live ChunkBase-style interactive Seed Map structure layer with filter bar & pin popups
+ * - Full Android Back button/gesture interception (drawer -> pin -> sheet -> unsaved guard -> Home)
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -112,10 +128,15 @@ fun MapWorkbenchScreen(
 ) {
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
     var showJumpDialog by remember { mutableStateOf(false) }
     var showPushConfirm by remember { mutableStateOf(false) }
     var showExitUnsavedDialog by remember { mutableStateOf(false) }
     var pendingPruneChunk by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+
+    val dimStructures = remember(state.currentDimension) {
+        NativeWorldBridge.structureTypes.filter { it.dimension == state.currentDimension }
+    }
 
     val attemptLeaveWorkbench = {
         val dirty = state.worldSummary?.dirtyChanges ?: 0
@@ -130,6 +151,7 @@ fun MapWorkbenchScreen(
     BackHandler {
         when {
             drawerState.isOpen -> scope.launch { drawerState.close() }
+            state.selectedStructurePin != null -> vm.selectStructurePin(null)
             state.inspectedBlock != null -> vm.dismissInspectSheet()
             showJumpDialog -> showJumpDialog = false
             showPushConfirm -> showPushConfirm = false
@@ -208,7 +230,10 @@ fun MapWorkbenchScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("种子遗迹图钉 (${state.seedResults.count { it.dimension == state.currentDimension }})", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "种子遗迹图层 (${state.seedResults.count { it.dimension == state.currentDimension }})",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
                         Switch(checked = state.showSeedPinsOnMap, onCheckedChange = { vm.toggleSeedPinsOnMap(it) })
                     }
 
@@ -217,7 +242,7 @@ fun MapWorkbenchScreen(
 
                     NavigationDrawerItem(
                         icon = { Icon(Icons.Default.Explore, contentDescription = null) },
-                        label = { Text("种子与遗迹查询") },
+                        label = { Text("种子地图 / ChunkBase") },
                         selected = false,
                         onClick = {
                             scope.launch { drawerState.close() }
@@ -226,7 +251,7 @@ fun MapWorkbenchScreen(
                     )
                     NavigationDrawerItem(
                         icon = { Icon(Icons.Default.Backpack, contentDescription = null) },
-                        label = { Text("玩家与物品栏编辑器") },
+                        label = { Text("玩家与物品栏编辑器 (${state.players.size} 人)") },
                         selected = false,
                         onClick = {
                             scope.launch { drawerState.close() }
@@ -262,7 +287,7 @@ fun MapWorkbenchScreen(
                     )
 
                     HorizontalDivider()
-                    Text("保存与同步", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text("保存、同步与设置", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     state.activeWorkspace?.let { ws ->
                         if (ws.linkedRootPath != null) {
                             NavigationDrawerItem(
@@ -294,6 +319,15 @@ fun MapWorkbenchScreen(
                             },
                         )
                     }
+                    NavigationDrawerItem(
+                        icon = { Icon(Icons.Default.Tune, contentDescription = null) },
+                        label = { Text("应用全局设置") },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            vm.openAppSettings(fromWorkbench = true)
+                        },
+                    )
                 }
             }
         },
@@ -361,27 +395,132 @@ fun MapWorkbenchScreen(
             ) {
                 TopDownMapCanvas(state = state, vm = vm)
 
-                // Dimension Switcher Floating Material 3 Pill (Top-Start)
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                    tonalElevation = 6.dp,
-                    shadowElevation = 3.dp,
+                // Top-Start HUD: Dimension Switcher + Quick Seed Layer Toggle + Collapsible ChunkBase Filter Strip
+                Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(12.dp),
+                        .padding(start = 10.dp, top = 10.dp, end = 96.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                        tonalElevation = 6.dp,
+                        shadowElevation = 3.dp,
                     ) {
-                        val dims = listOf(0 to "主世界", 1 to "下界", 2 to "末地")
-                        dims.forEach { (id, label) ->
-                            FilterChip(
-                                selected = state.currentDimension == id,
-                                onClick = { vm.setDimension(id) },
-                                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-                            )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val dims = listOf(0 to "主世界", 1 to "下界", 2 to "末地")
+                            dims.forEach { (id, label) ->
+                                FilterChip(
+                                    selected = state.currentDimension == id,
+                                    onClick = { vm.setDimension(id) },
+                                    label = { Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1) },
+                                )
+                            }
+                        }
+                    }
+
+                    // Quick ChunkBase Seed Layer Toggle + Collapsible Structure Filter Strip
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                            tonalElevation = 4.dp,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                FilterChip(
+                                    selected = state.showSeedPinsOnMap,
+                                    onClick = { vm.toggleSeedPinsOnMap(!state.showSeedPinsOnMap) },
+                                    leadingIcon = {
+                                        if (state.seedSearching && state.showSeedPinsOnMap) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(13.dp),
+                                                strokeWidth = 2.dp,
+                                            )
+                                        } else {
+                                            Icon(
+                                                Icons.Default.Explore,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                        }
+                                    },
+                                    label = {
+                                        val count = state.seedResults.count { it.dimension == state.currentDimension }
+                                        Text(
+                                            if (state.showSeedPinsOnMap) "遗迹图层 ($count)" else "遗迹图层",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                        )
+                                    },
+                                )
+                                AssistChip(
+                                    onClick = {
+                                        vm.openSeedFinder(
+                                            fromWorkbench = true,
+                                            modeOverride = SeedMapMode.CHUNKBASE_WEB,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Language,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    },
+                                    label = { Text("ChunkBase", style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                                )
+                            }
+                        }
+                    }
+
+                    if (state.showSeedPinsOnMap) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                            tonalElevation = 4.dp,
+                        ) {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                items(dimStructures, key = { it.id }) { st ->
+                                    val active = st.id in state.selectedStructureIds
+                                    FilterChip(
+                                        selected = active,
+                                        onClick = { vm.toggleMapSeedStructureFilter(st.id) },
+                                        leadingIcon = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(st.colorHex).copy(alpha = if (active) 1f else 0.35f)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    structureEmblem(st.id),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.Bold,
+                                                )
+                                            }
+                                        },
+                                        label = { Text(st.zhName, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -390,7 +529,7 @@ fun MapWorkbenchScreen(
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(12.dp),
+                        .padding(10.dp),
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -400,16 +539,16 @@ fun MapWorkbenchScreen(
                         tonalElevation = 4.dp,
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
                                 Icons.Default.Layers,
                                 contentDescription = null,
-                                modifier = Modifier.size(14.dp),
+                                modifier = Modifier.size(13.dp),
                                 tint = MaterialTheme.colorScheme.onSecondaryContainer,
                             )
-                            Spacer(Modifier.width(4.dp))
+                            Spacer(Modifier.width(3.dp))
                             Text(
                                 vm.lodDisplayLabel(currentLod),
                                 style = MaterialTheme.typography.labelSmall,
@@ -424,6 +563,40 @@ fun MapWorkbenchScreen(
                     FilledTonalIconButton(onClick = { vm.adjustZoom(0.68f) }) {
                         Icon(Icons.Default.Remove, contentDescription = "缩小节能概览")
                     }
+                }
+
+                // Floating ChunkBase-style Structure Pin Detail Card
+                state.selectedStructurePin?.let { pin ->
+                    StructurePinPopupCard(
+                        loc = pin,
+                        hasOpenWorld = true,
+                        onDismiss = { vm.selectStructurePin(null) },
+                        onCopyTp = {
+                            val cmd = "/tp @s ${pin.blockX} ${pin.suggestedY} ${pin.blockZ}"
+                            clipboard.setText(AnnotatedString(cmd))
+                            vm.showToast("已复制指令：$cmd")
+                        },
+                        onJumpWorldMap = null,
+                        onTeleportPlayer = {
+                            vm.teleportLocalPlayerTo(pin.blockX, pin.suggestedY, pin.blockZ, pin.dimension)
+                        },
+                        onOpenChunkBase = {
+                            vm.openSeedFinder(
+                                fromWorkbench = true,
+                                modeOverride = SeedMapMode.CHUNKBASE_WEB,
+                                targetDim = pin.dimension,
+                                targetX = pin.blockX,
+                                targetZ = pin.blockZ,
+                            )
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(
+                                start = 12.dp,
+                                end = 12.dp,
+                                bottom = if (state.activeWorkspace?.linkedRootPath != null) 136.dp else 76.dp,
+                            ),
+                    )
                 }
 
                 // Quick Navigation & Action Floating Cluster (Bottom-End)
@@ -445,7 +618,7 @@ fun MapWorkbenchScreen(
                         FilledTonalButton(onClick = { vm.openSeedFinder(fromWorkbench = true) }) {
                             Icon(Icons.Default.Explore, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("遗迹")
+                            Text("种子图")
                         }
                         FilledTonalButton(onClick = { vm.openInventoryEditor() }) {
                             Icon(Icons.Default.Backpack, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -469,6 +642,7 @@ fun MapWorkbenchScreen(
         ModalBottomSheet(onDismissRequest = { vm.dismissInspectSheet() }) {
             BlockInspectSheetContent(
                 info = info,
+                showDangerWarnings = state.appPreferences.showDangerWarnings,
                 onTeleportHere = {
                     vm.teleportLocalPlayerTo(info.blockX, info.surfaceY, info.blockZ, info.dimension)
                 },
@@ -536,7 +710,17 @@ fun MapWorkbenchScreen(
             onDismissRequest = { pendingPruneChunk = null },
             title = { Text("确认裁剪/重置区块 ($cx, $cz)？") },
             text = {
-                Text("此操作会删除该区块的全部地形、方块实体与实体数据，下次进入 Minecraft 时将按最新游戏版本重新生成。保存前支持撤销。")
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DangerWarningBanner(
+                        title = "高危破坏性操作警告",
+                        message = "该区块内的所有玩家建筑、箱子物品、红石机器、展示框、村民和生物都将被彻底清空！保存至磁盘后无法还原（保存前可撤销），强烈建议先在抽屉中「立即创建备份」。",
+                        severity = CautionSeverity.HIGH,
+                    )
+                    Text(
+                        "重置后下次在 Minecraft 中靠近该区域时，游戏将按当前存档版本与种子重新生成全新地形。",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             },
             confirmButton = {
                 Button(
@@ -556,18 +740,33 @@ fun MapWorkbenchScreen(
     }
 
     if (showPushConfirm) {
+        val strictCheck = state.appPreferences.strictMinecraftRunningCheck
+        val autoBackup = state.appPreferences.autoBackupBeforeRootPush
         AlertDialog(
             onDismissRequest = { showPushConfirm = false },
             title = { Text("安全原子回写至游戏目录") },
             text = {
-                Text(
-                    "执行步骤：\n" +
-                        "1. 提交沙盒中所有未保存更改\n" +
-                        "2. 检测 Minecraft 是否已彻底关闭\n" +
-                        "3. 自动将原游戏存档备份为时间戳 .mcworld\n" +
-                        "4. 推送至同分区临时目录并精确还原 UID/GID/SELinux 上下文\n" +
-                        "5. 原子替换目标存档\n\n确认继续？"
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!strictCheck || !autoBackup) {
+                        DangerWarningBanner(
+                            title = "部分安全防护已在全局设置中关闭",
+                            message = buildString {
+                                if (!strictCheck) append("• 未开启「检测 Minecraft 正在运行」，若游戏在后台打开极易导致 LevelDB 存档损坏！\n")
+                                if (!autoBackup) append("• 未开启「回写前自动备份」，覆盖原存档后无法自动回滚！")
+                            }.trim(),
+                            severity = CautionSeverity.HIGH,
+                        )
+                    }
+                    Text(
+                        "执行步骤：\n" +
+                            "1. 提交沙盒中所有未保存更改\n" +
+                            "2. ${if (strictCheck) "检测 Minecraft 是否已彻底关闭" else "跳过运行状态检测（用户已关闭）"}\n" +
+                            "3. ${if (autoBackup) "自动将原游戏存档备份为时间戳 .mcworld" else "跳过自动备份（用户已关闭）"}\n" +
+                            "4. 推送至同分区临时目录并精确还原 UID/GID/SELinux 上下文\n" +
+                            "5. 原子替换目标存档\n\n确认继续？",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             },
             confirmButton = {
                 Button(
@@ -593,6 +792,11 @@ private fun TopDownMapCanvas(
 ) {
     var canvasSize by remember { mutableStateOf(IntSize(1, 1)) }
     val revision = state.tileRevision
+    val densityPx = LocalDensity.current.density
+
+    val emblemPaint = remember { createStructureEmblemPaint() }
+    val labelFillPaint = remember(densityPx) { createStructureLabelFillPaint(densityPx) }
+    val labelStrokePaint = remember(densityPx) { createStructureLabelStrokePaint(densityPx) }
 
     val lod = vm.selectLod(state.pixelsPerBlock)
     val tileBlocks = vm.blocksPerTile(lod).toFloat()
@@ -628,6 +832,35 @@ private fun TopDownMapCanvas(
         }
     }
 
+    // Debounced live ChunkBase-style Seed Layer refresh when panning/zooming the world map
+    val seedBucketX = floor(state.cameraX / 512f).toInt()
+    val seedBucketZ = floor(state.cameraZ / 512f).toInt()
+    val visibleHalfBlocks = if (canvasSize.width > 1 && canvasSize.height > 1) {
+        (max(canvasSize.width, canvasSize.height) / 2f / ppb).roundToInt()
+    } else {
+        1500
+    }
+    val dynamicSeedRadius = max(state.appPreferences.defaultSeedScanRadius, (visibleHalfBlocks * 1.8f).roundToInt())
+        .coerceIn(1500, 24000)
+
+    LaunchedEffect(
+        state.sessionHandle,
+        state.showSeedPinsOnMap,
+        state.currentDimension,
+        seedBucketX,
+        seedBucketZ,
+        dynamicSeedRadius / 1024,
+    ) {
+        if (state.showSeedPinsOnMap && state.sessionHandle > 0) {
+            delay(280)
+            vm.refreshViewportSeedLayer(
+                centerX = state.cameraX.roundToInt(),
+                centerZ = state.cameraZ.roundToInt(),
+                radiusBlocks = dynamicSeedRadius,
+            )
+        }
+    }
+
     Canvas(
         modifier = Modifier
             .fillMaxSize()
@@ -642,11 +875,36 @@ private fun TopDownMapCanvas(
                     vm.updateCamera(nextX, nextZ, nextPpb)
                 }
             }
-            .pointerInput(Unit) {
+            .pointerInput(densityPx) {
                 detectTapGestures { offset ->
                     val cur = vm.state.value
                     val cx = canvasSize.width / 2f
                     val cy = canvasSize.height / 2f
+
+                    // Hit-test ChunkBase structure pins first when Seed Layer is visible
+                    if (cur.showSeedPinsOnMap && cur.seedResults.isNotEmpty()) {
+                        val hitRadiusPx = 28f * densityPx
+                        var closest: StructureLocation? = null
+                        var bestDist = hitRadiusPx
+                        for (sLoc in cur.seedResults) {
+                            if (sLoc.dimension != cur.currentDimension) continue
+                            val sx = (sLoc.blockX - cur.cameraX) * cur.pixelsPerBlock + cx
+                            val sy = (sLoc.blockZ - cur.cameraZ) * cur.pixelsPerBlock + cy
+                            val dist = hypot(offset.x - sx, offset.y - sy)
+                            if (dist < bestDist) {
+                                bestDist = dist
+                                closest = sLoc
+                            }
+                        }
+                        if (closest != null) {
+                            vm.selectStructurePin(closest)
+                            return@detectTapGestures
+                        }
+                    }
+
+                    if (cur.selectedStructurePin != null) {
+                        vm.selectStructurePin(null)
+                    }
                     val worldX = floor(cur.cameraX + (offset.x - cx) / cur.pixelsPerBlock).toInt()
                     val worldZ = floor(cur.cameraZ + (offset.y - cy) / cur.pixelsPerBlock).toInt()
                     vm.inspectWorldBlock(worldX, worldZ)
@@ -682,37 +940,6 @@ private fun TopDownMapCanvas(
             }
         }
 
-        // Seed Finder structure pins overlay (diamond markers)
-        if (state.showSeedPinsOnMap && state.seedResults.isNotEmpty()) {
-            val path = Path()
-            for (sLoc in state.seedResults) {
-                if (sLoc.dimension != state.currentDimension) continue
-                val sx = (sLoc.blockX - state.cameraX) * ppb + halfW
-                val sy = (sLoc.blockZ - state.cameraZ) * ppb + halfH
-                if (sx < -28f || sx > size.width + 28f || sy < -28f || sy > size.height + 28f) continue
-                val r = if (sLoc.biomeStatus == "verified") 11f else 8.5f
-                path.reset()
-                path.moveTo(sx, sy - r - 2.5f)
-                path.lineTo(sx + r + 2.5f, sy)
-                path.lineTo(sx, sy + r + 2.5f)
-                path.lineTo(sx - r - 2.5f, sy)
-                path.close()
-                drawPath(path = path, color = Color.Black.copy(alpha = 0.78f))
-
-                path.reset()
-                path.moveTo(sx, sy - r)
-                path.lineTo(sx + r, sy)
-                path.lineTo(sx, sy + r)
-                path.lineTo(sx - r, sy)
-                path.close()
-                drawPath(path = path, color = Color(sLoc.colorHex))
-
-                if (sLoc.biomeStatus == "verified") {
-                    drawCircle(color = Color.White, radius = 3.2f, center = Offset(sx, sy))
-                }
-            }
-        }
-
         // Markers overlay (Players, Spawn, BlockEntities, Actors)
         if (state.showMarkers) {
             for (m in state.markers) {
@@ -735,6 +962,50 @@ private fun TopDownMapCanvas(
             }
         }
 
+        // Live ChunkBase-style Seed Map structure badges overlay (drawn on top for crisp tap visibility)
+        if (state.showSeedPinsOnMap && state.seedResults.isNotEmpty()) {
+            val showLabels = ppb >= 1.15f
+            val selPin = state.selectedStructurePin
+            for (sLoc in state.seedResults) {
+                if (sLoc.dimension != state.currentDimension || sLoc == selPin) continue
+                val sx = (sLoc.blockX - state.cameraX) * ppb + halfW
+                val sy = (sLoc.blockZ - state.cameraZ) * ppb + halfH
+                if (sx < -36f * densityPx || sx > size.width + 36f * densityPx ||
+                    sy < -36f * densityPx || sy > size.height + 36f * densityPx
+                ) continue
+                drawChunkBaseStructurePin(
+                    loc = sLoc,
+                    sx = sx,
+                    sy = sy,
+                    densityPx = densityPx,
+                    selected = false,
+                    showLabel = showLabels,
+                    emblemPaint = emblemPaint,
+                    labelFillPaint = labelFillPaint,
+                    labelStrokePaint = labelStrokePaint,
+                )
+            }
+            selPin?.takeIf { it.dimension == state.currentDimension }?.let { sel ->
+                val sx = (sel.blockX - state.cameraX) * ppb + halfW
+                val sy = (sel.blockZ - state.cameraZ) * ppb + halfH
+                if (sx in (-48f * densityPx)..(size.width + 48f * densityPx) &&
+                    sy in (-48f * densityPx)..(size.height + 48f * densityPx)
+                ) {
+                    drawChunkBaseStructurePin(
+                        loc = sel,
+                        sx = sx,
+                        sy = sy,
+                        densityPx = densityPx,
+                        selected = true,
+                        showLabel = true,
+                        emblemPaint = emblemPaint,
+                        labelFillPaint = labelFillPaint,
+                        labelStrokePaint = labelStrokePaint,
+                    )
+                }
+            }
+        }
+
         // Center reticle
         drawCircle(
             color = Color.White.copy(alpha = 0.55f),
@@ -748,6 +1019,7 @@ private fun TopDownMapCanvas(
 @Composable
 private fun BlockInspectSheetContent(
     info: BlockInspect,
+    showDangerWarnings: Boolean,
     onTeleportHere: () -> Unit,
     onOpenNbt: (String, String, String) -> Unit,
     onDeleteActor: (String) -> Unit,
@@ -790,6 +1062,14 @@ private fun BlockInspectSheetContent(
                     Text("裁剪/重置区块")
                 }
             }
+        }
+
+        if (showDangerWarnings && info.generated) {
+            DangerWarningBanner(
+                title = "区块操作注意事项",
+                message = "「裁剪/重置区块」会清空该 16×16 区块内的所有建筑与容器；编辑方块实体或删除实体前建议先创建备份。",
+                severity = CautionSeverity.INFO,
+            )
         }
 
         if (info.blockEntities.isNotEmpty()) {

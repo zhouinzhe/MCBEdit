@@ -420,9 +420,9 @@ pub fn find_structures(
 ) -> Vec<StructureLocationDto> {
     let world_seed = parse_bedrock_seed(seed_str);
     let dim_id = dim as i32;
-    let radius = radius_blocks.clamp(256, 32_768);
+    let radius = radius_blocks.clamp(256, 65_536);
     let radius_sq = (radius as i64) * (radius as i64);
-    let limit = max_results.clamp(1, 500);
+    let limit = max_results.clamp(1, 800);
 
     let filter_set: HashSet<&str> = selected_types
         .iter()

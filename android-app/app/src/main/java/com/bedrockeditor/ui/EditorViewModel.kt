@@ -23,9 +23,12 @@ import com.bedrockeditor.root.PathSecurityPolicy
 import com.bedrockeditor.root.RootBridgeClient
 import com.bedrockeditor.root.RootDiagnostics
 import com.bedrockeditor.root.RootWorldMeta
+import com.bedrockeditor.storage.AppPreferences
+import com.bedrockeditor.storage.AppSettingsRepository
 import com.bedrockeditor.storage.BackupRecord
 import com.bedrockeditor.storage.SandboxWorkspaceManager
 import com.bedrockeditor.storage.SandboxWorldEntry
+import com.bedrockeditor.storage.SeedMapMode
 import com.bedrockeditor.storage.TrashedWorldEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +41,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.URLEncoder
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.floor
@@ -50,6 +54,7 @@ enum class AppScreen {
     WORLD_SETTINGS,
     NBT_TREE,
     SEED_FINDER,
+    APP_SETTINGS,
 }
 
 enum class RenderLayerUi(val id: String, val label: String) {
@@ -77,6 +82,8 @@ data class AppUiState(
     val busyMessage: String? = null,
     val toastMessage: String? = null,
     val errorMessage: String? = null,
+    val appPreferences: AppPreferences = AppPreferences(),
+    val appSettingsReturnScreen: AppScreen = AppScreen.HOME,
 
     // Home / Storage / Root / Recycle Bin state
     val targetPackages: List<String> = PathSecurityPolicy.DEFAULT_PACKAGES,
@@ -97,7 +104,7 @@ data class AppUiState(
     val showSlimeChunks: Boolean = false,
     val showChunkGrid: Boolean = true,
     val showMarkers: Boolean = true,
-    val showSeedPinsOnMap: Boolean = true,
+    val showSeedPinsOnMap: Boolean = false,
     val tileRevision: Long = 0L,
 
     // Map camera (world block coordinates at center of viewport)
@@ -106,6 +113,7 @@ data class AppUiState(
     val pixelsPerBlock: Float = 3.5f,
     val markers: List<MapMarker> = emptyList(),
     val inspectedBlock: BlockInspect? = null,
+    val selectedStructurePin: StructureLocation? = null,
 
     // Sub-editors
     val players: List<PlayerSummary> = emptyList(),
@@ -114,8 +122,9 @@ data class AppUiState(
     val nbtTarget: NbtTarget? = null,
     val nbtTree: NbtTreeNode? = null,
 
-    // Bedrock Seed & Structure Finder state
+    // Bedrock Seed Map & ChunkBase state
     val seedFinderReturnScreen: AppScreen = AppScreen.HOME,
+    val seedMapMode: SeedMapMode = SeedMapMode.NATIVE_LAYER,
     val seedQueryText: String = "",
     val seedQueryDim: Int = 0,
     val seedQueryCenterX: Int = 0,
@@ -130,17 +139,81 @@ data class AppUiState(
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
     private val workspaceManager = SandboxWorkspaceManager(application)
     private val rootClient = RootBridgeClient(application)
+    private val settingsRepo = AppSettingsRepository(application)
 
-    private val _state = MutableStateFlow(AppUiState())
+    private val _state = MutableStateFlow(
+        AppUiState(
+            appPreferences = settingsRepo.settings.value,
+            showChunkGrid = settingsRepo.settings.value.defaultShowChunkGrid,
+            showMarkers = settingsRepo.settings.value.defaultShowMarkers,
+            showSeedPinsOnMap = settingsRepo.settings.value.defaultShowSeedLayer,
+            seedMapMode = settingsRepo.settings.value.defaultSeedMapMode,
+            seedQueryRadius = settingsRepo.settings.value.defaultSeedScanRadius,
+        )
+    )
     val state: StateFlow<AppUiState> = _state.asStateFlow()
 
-    // 512-tile LRU cache (~32 MB max): >3x-5x larger than max viewport at any LOD, eliminating cache thrashing!
-    private val tileBitmapCache = LruCache<String, ImageBitmap>(512)
+    // Bounded tile LRU cache (sized from global settings, default 512 tiles ~32 MB)
+    private val tileBitmapCache = LruCache<String, ImageBitmap>(settingsRepo.settings.value.tileCacheSize)
     private val tileRenderDispatcher = Dispatchers.IO.limitedParallelism(3)
     private val activeTileJobs = ConcurrentHashMap<String, Job>()
+    private var seedSearchJob: Job? = null
 
     init {
         refreshSandboxAndBackups()
+        viewModelScope.launch {
+            settingsRepo.settings.collect { prefs ->
+                tileBitmapCache.resize(prefs.tileCacheSize.coerceIn(128, 1024))
+                _state.update { it.copy(appPreferences = prefs) }
+            }
+        }
+    }
+
+    fun updateAppPreferences(transform: (AppPreferences) -> AppPreferences) {
+        settingsRepo.update(transform)
+    }
+
+    fun resetAppPreferences() {
+        settingsRepo.resetToDefaults()
+        _state.update { it.copy(toastMessage = "已恢复默认全局设置") }
+    }
+
+    fun openAppSettings(fromWorkbench: Boolean) {
+        _state.update {
+            it.copy(
+                screen = AppScreen.APP_SETTINGS,
+                appSettingsReturnScreen = if (fromWorkbench && it.sessionHandle > 0) AppScreen.WORKBENCH else AppScreen.HOME,
+            )
+        }
+    }
+
+    fun closeAppSettings() {
+        val target = _state.value.appSettingsReturnScreen
+        val safeTarget = if (target == AppScreen.WORKBENCH && _state.value.sessionHandle <= 0) AppScreen.HOME else target
+        _state.update { it.copy(screen = safeTarget) }
+    }
+
+    fun clearRuntimeMapCache() {
+        clearTileCacheAndJobs()
+        _state.update { it.copy(tileRevision = it.tileRevision + 1, toastMessage = "已清空地图瓦片缓存") }
+    }
+
+    fun buildChunkBaseUrl(
+        seed: String,
+        dim: Int,
+        x: Int,
+        z: Int,
+        platformOverride: String? = null,
+    ): String {
+        val dimSlug = when (dim) {
+            1 -> "nether"
+            2 -> "end"
+            else -> "overworld"
+        }
+        val platform = platformOverride ?: _state.value.appPreferences.chunkBasePlatform
+        val cleanSeed = seed.trim().ifBlank { "0" }
+        val encodedSeed = runCatching { URLEncoder.encode(cleanSeed, "UTF-8") }.getOrDefault(cleanSeed)
+        return "https://www.chunkbase.com/apps/seed-map#seed=$encodedSeed&platform=$platform&dimension=$dimSlug&x=$x&z=$z&zoom=0.5"
     }
 
     fun showToast(msg: String) = _state.update { it.copy(toastMessage = msg) }
@@ -357,6 +430,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
         clearTileCacheAndJobs()
 
+        val prefs = _state.value.appPreferences
+        val defaultStructureIds = NativeWorldBridge.structureTypes
+            .filter { it.dimension == initDim && it.defaultSelected }
+            .map { it.id }
+            .toSet()
+
         _state.update {
             it.copy(
                 screen = AppScreen.WORKBENCH,
@@ -365,19 +444,28 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 worldSummary = summary,
                 players = players,
                 currentDimension = initDim,
+                showChunkGrid = prefs.defaultShowChunkGrid,
+                showMarkers = prefs.defaultShowMarkers,
+                showSeedPinsOnMap = prefs.defaultShowSeedLayer,
                 cameraX = camX,
                 cameraZ = camZ,
                 pixelsPerBlock = 3.5f, // Open in crisp authentic 1:1 block = pixel view
                 inspectedBlock = null,
+                selectedStructurePin = null,
                 seedQueryText = summary.seed,
                 seedQueryDim = initDim,
                 seedQueryCenterX = camX.roundToInt(),
                 seedQueryCenterZ = camZ.roundToInt(),
+                seedQueryRadius = prefs.defaultSeedScanRadius,
+                selectedStructureIds = defaultStructureIds,
                 seedResults = emptyList(),
                 tileRevision = it.tileRevision + 1,
             )
         }
         reloadMarkers()
+        if (prefs.defaultShowSeedLayer && summary.seed.isNotBlank()) {
+            refreshViewportSeedLayer(camX.roundToInt(), camZ.roundToInt(), prefs.defaultSeedScanRadius)
+        }
     }
 
     fun closeWorldToHome() {
@@ -390,6 +478,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     activeWorkspace = null,
                     worldSummary = null,
                     inspectedBlock = null,
+                    selectedStructurePin = null,
                     markers = emptyList(),
                     seedResults = emptyList(),
                 )
@@ -414,18 +503,25 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun navigateTo(screen: AppScreen) {
         val h = _state.value.sessionHandle
-        if (h <= 0 && screen != AppScreen.HOME && screen != AppScreen.SEED_FINDER) return
+        if (h <= 0 && screen != AppScreen.HOME && screen != AppScreen.SEED_FINDER && screen != AppScreen.APP_SETTINGS) return
         when (screen) {
             AppScreen.INVENTORY -> openInventoryEditor()
             AppScreen.WORLD_SETTINGS -> openWorldSettingsEditor()
             AppScreen.SEED_FINDER -> openSeedFinder(fromWorkbench = h > 0)
+            AppScreen.APP_SETTINGS -> openAppSettings(fromWorkbench = h > 0)
             else -> _state.update { it.copy(screen = screen) }
         }
     }
 
-    fun openSeedFinder(fromWorkbench: Boolean) {
+    fun openSeedFinder(
+        fromWorkbench: Boolean,
+        modeOverride: SeedMapMode? = null,
+        targetDim: Int? = null,
+        targetX: Int? = null,
+        targetZ: Int? = null,
+    ) {
         val s = _state.value
-        val dim = if (fromWorkbench) s.currentDimension else s.seedQueryDim
+        val dim = targetDim ?: if (fromWorkbench) s.currentDimension else s.seedQueryDim
         val defaultIds = NativeWorldBridge.structureTypes
             .filter { it.dimension == dim && it.defaultSelected }
             .map { it.id }
@@ -439,13 +535,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             s.seedQueryText.isNotBlank() -> s.seedQueryText
             else -> ""
         }
-        val cx = if (fromWorkbench) s.cameraX.roundToInt() else s.seedQueryCenterX
-        val cz = if (fromWorkbench) s.cameraZ.roundToInt() else s.seedQueryCenterZ
+        val cx = targetX ?: if (fromWorkbench) s.cameraX.roundToInt() else s.seedQueryCenterX
+        val cz = targetZ ?: if (fromWorkbench) s.cameraZ.roundToInt() else s.seedQueryCenterZ
+        val chosenMode = modeOverride ?: s.appPreferences.defaultSeedMapMode
 
         _state.update {
             it.copy(
                 screen = AppScreen.SEED_FINDER,
                 seedFinderReturnScreen = if (fromWorkbench) AppScreen.WORKBENCH else AppScreen.HOME,
+                seedMapMode = chosenMode,
                 seedQueryText = initSeed,
                 seedQueryDim = dim,
                 seedQueryCenterX = cx,
@@ -456,6 +554,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (initSeed.isNotBlank()) {
             runSeedStructureSearch(initSeed, dim, cx, cz, s.seedQueryRadius, chosenIds)
         }
+    }
+
+    fun setSeedMapMode(mode: SeedMapMode) {
+        _state.update { it.copy(seedMapMode = mode) }
     }
 
     fun closeSeedFinder() {
@@ -475,6 +577,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         centerZ: Int,
         radius: Int,
         structureIds: Set<String>,
+        enableMapOverlay: Boolean = true,
     ) {
         val trimmedSeed = seed.trim()
         if (trimmedSeed.isEmpty()) {
@@ -496,7 +599,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 seedSearching = true,
             )
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        seedSearchJob?.cancel()
+        seedSearchJob = viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 NativeWorldBridge.findStructures(
                     handle = handle,
@@ -506,17 +610,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     centerZ = centerZ,
                     radiusBlocks = radius,
                     structureIds = effectiveIds,
-                    maxResults = 250,
+                    maxResults = 400,
                 )
             }.onSuccess { list ->
                 _state.update {
                     it.copy(
                         seedResults = list,
                         seedSearching = false,
-                        showSeedPinsOnMap = true,
+                        showSeedPinsOnMap = if (enableMapOverlay) true else it.showSeedPinsOnMap,
                     )
                 }
             }.onFailure { e ->
+                if (e is CancellationException) throw e
                 _state.update {
                     it.copy(
                         seedSearching = false,
@@ -525,6 +630,45 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
+    }
+
+    /**
+     * Real-time ChunkBase-style Seed Map layer refresh for the active world viewport.
+     */
+    fun refreshViewportSeedLayer(centerX: Int, centerZ: Int, radiusBlocks: Int? = null) {
+        val s = _state.value
+        val seed = s.worldSummary?.seed?.takeIf { it.isNotBlank() } ?: s.seedQueryText.takeIf { it.isNotBlank() } ?: return
+        val dim = s.currentDimension
+        val validIds = s.selectedStructureIds.filter { id ->
+            NativeWorldBridge.structureTypes.any { it.id == id && it.dimension == dim }
+        }.toSet().ifEmpty {
+            NativeWorldBridge.structureTypes.filter { it.dimension == dim && it.defaultSelected }.map { it.id }.toSet()
+        }
+        val radius = (radiusBlocks ?: s.appPreferences.defaultSeedScanRadius).coerceIn(1024, 32768)
+        runSeedStructureSearch(seed, dim, centerX, centerZ, radius, validIds, enableMapOverlay = false)
+    }
+
+    fun toggleMapSeedStructureFilter(structureId: String) {
+        val s = _state.value
+        val dim = s.currentDimension
+        val currentForDim = s.selectedStructureIds.filter { id ->
+            NativeWorldBridge.structureTypes.any { it.id == id && it.dimension == dim }
+        }.toSet().ifEmpty {
+            NativeWorldBridge.structureTypes.filter { it.dimension == dim && it.defaultSelected }.map { it.id }.toSet()
+        }
+        val next = if (structureId in currentForDim) currentForDim - structureId else currentForDim + structureId
+        _state.update { it.copy(selectedStructureIds = next) }
+        if (s.showSeedPinsOnMap) {
+            if (next.isEmpty()) {
+                _state.update { it.copy(seedResults = emptyList()) }
+            } else {
+                refreshViewportSeedLayer(s.cameraX.roundToInt(), s.cameraZ.roundToInt())
+            }
+        }
+    }
+
+    fun selectStructurePin(loc: StructureLocation?) {
+        _state.update { it.copy(selectedStructurePin = loc) }
     }
 
     fun jumpToStructureOnMap(loc: StructureLocation) {
@@ -541,6 +685,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 cameraZ = loc.blockZ.toFloat(),
                 pixelsPerBlock = it.pixelsPerBlock.coerceAtLeast(2.5f),
                 showSeedPinsOnMap = true,
+                selectedStructurePin = loc,
                 tileRevision = it.tileRevision + 1,
                 toastMessage = "已定位到 ${loc.zhName} (${loc.blockX}, ${loc.blockZ})",
             )
@@ -549,19 +694,37 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleSeedPinsOnMap(enabled: Boolean) {
-        _state.update { it.copy(showSeedPinsOnMap = enabled) }
+        val s = _state.value
+        _state.update {
+            it.copy(
+                showSeedPinsOnMap = enabled,
+                selectedStructurePin = if (enabled) it.selectedStructurePin else null,
+            )
+        }
+        if (enabled && s.sessionHandle > 0) {
+            refreshViewportSeedLayer(s.cameraX.roundToInt(), s.cameraZ.roundToInt())
+        }
     }
 
     fun setDimension(dim: Int) {
         clearTileCacheAndJobs()
+        val defaultIds = NativeWorldBridge.structureTypes
+            .filter { it.dimension == dim && it.defaultSelected }
+            .map { it.id }
+            .toSet()
         _state.update {
             it.copy(
                 currentDimension = dim,
                 inspectedBlock = null,
+                selectedStructurePin = null,
+                selectedStructureIds = defaultIds,
                 tileRevision = it.tileRevision + 1,
             )
         }
         reloadMarkers()
+        if (_state.value.showSeedPinsOnMap) {
+            refreshViewportSeedLayer(_state.value.cameraX.roundToInt(), _state.value.cameraZ.roundToInt())
+        }
     }
 
     fun setRenderLayer(layer: RenderLayerUi) {
@@ -908,7 +1071,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val h = _state.value.sessionHandle
         if (h <= 0) return
         runBusy("正在加载玩家物品栏...") {
-            val players = NativeWorldBridge.listPlayers(h)
+            val cached = _state.value.players
+            val players = if (playerKey != null && cached.isNotEmpty()) cached else NativeWorldBridge.listPlayers(h)
             val chosenKey = playerKey
                 ?: players.firstOrNull { it.key == "~local_player" }?.key
                 ?: players.firstOrNull()?.key
@@ -1057,24 +1221,28 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             NativeWorldBridge.saveWorld(s.sessionHandle)
             refreshSessionSummarySync(s.sessionHandle)
 
-            val running = rootClient.isMinecraftRunning(s.targetPackages).getOrDefault(false)
-            if (running) {
-                throw IllegalStateException("检测到 Minecraft 仍在运行！请先彻底关闭游戏后再执行安全回写。")
+            if (s.appPreferences.strictMinecraftRunningCheck) {
+                val running = rootClient.isMinecraftRunning(s.targetPackages).getOrDefault(false)
+                if (running) {
+                    throw IllegalStateException("检测到 Minecraft 仍在运行！请先彻底关闭游戏后再执行安全回写。")
+                }
             }
 
-            val backupTemp = File(
-                workspaceManager.workspacesRoot,
-                ".prewrite_bak_${UUID.randomUUID().toString().substring(0, 6)}",
-            )
-            try {
-                rootClient.pullWorldToSandbox(
-                    sourceWorldDir = targetPath,
-                    destSandboxDir = backupTemp.absolutePath,
-                    allowedSandboxRoot = workspaceManager.workspacesRoot.absolutePath,
-                ).getOrThrow()
-                workspaceManager.createBackup(backupTemp, "${ws.worldName}_auto")
-            } finally {
-                backupTemp.deleteRecursively()
+            if (s.appPreferences.autoBackupBeforeRootPush) {
+                val backupTemp = File(
+                    workspaceManager.workspacesRoot,
+                    ".prewrite_bak_${UUID.randomUUID().toString().substring(0, 6)}",
+                )
+                try {
+                    rootClient.pullWorldToSandbox(
+                        sourceWorldDir = targetPath,
+                        destSandboxDir = backupTemp.absolutePath,
+                        allowedSandboxRoot = workspaceManager.workspacesRoot.absolutePath,
+                    ).getOrThrow()
+                    workspaceManager.createBackup(backupTemp, "${ws.worldName}_auto")
+                } finally {
+                    backupTemp.deleteRecursively()
+                }
             }
 
             rootClient.pushWorldFromSandbox(

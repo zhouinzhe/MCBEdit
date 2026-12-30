@@ -637,7 +637,7 @@ pub extern "system" fn Java_com_bedrockeditor_bridge_NativeWorldBridge_nativeFin
             .filter(|s| !s.is_empty())
             .collect();
         let dim = Dimension::from_i32(dim_id).unwrap_or(Dimension::Overworld);
-        let max_res = max_results.clamp(1, 500) as usize;
+        let max_res = max_results.clamp(1, 800) as usize;
 
         let list = if handle > 0 {
             if let Ok(arc) = get_session(handle) {
