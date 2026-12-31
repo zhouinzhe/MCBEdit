@@ -310,14 +310,36 @@ impl WorldSession {
             ChunkSurfaceSummary::decode_from_db(&self.db, cx, cz, dim)?
         };
 
-        let (generated, surface_block, surface_y, biome_id) = match summary_opt {
-            Some(s) => (
-                true,
-                s.top_block[col].clone(),
-                s.surface_y[col] as i32,
-                s.biome_id[col],
-            ),
-            None => (false, "minecraft:air".to_string(), 0, 1),
+        let (generated, surface_block, surface_y, biome_id, biome_label) = match summary_opt {
+            Some(s) => {
+                let bid = s.biome_id[col];
+                (
+                    true,
+                    s.top_block[col].clone(),
+                    s.surface_y[col] as i32,
+                    bid,
+                    biome_name(bid).to_string(),
+                )
+            }
+            None => {
+                let seed = self.world_seed();
+                if let Some(bg) = crate::seed_finder::cached_biome_generator(seed, dim) {
+                    let (bid, est_y) = if dim == Dimension::Overworld {
+                        bg.surface_biome_at_block(block_x, block_z)
+                    } else {
+                        (bg.biome_at_block(block_x, 64, block_z), 64)
+                    };
+                    (
+                        false,
+                        "minecraft:air".to_string(),
+                        est_y,
+                        bid,
+                        format!("{}（种子预测）", biome_name(bid)),
+                    )
+                } else {
+                    (false, "minecraft:air".to_string(), 0, 1, biome_name(1).to_string())
+                }
+            }
         };
 
         let block_entities = self.read_chunk_block_entity_markers(cx, cz, dim)?;
@@ -333,11 +355,17 @@ impl WorldSession {
             surface_block,
             surface_y,
             biome_id,
-            biome_name: biome_name(biome_id).to_string(),
+            biome_name: biome_label,
             is_slime_chunk: is_slime,
             block_entities,
             actors,
         })
+    }
+
+    /// Returns the parsed 64-bit world seed from `level.dat`.
+    pub fn world_seed(&self) -> i64 {
+        let ws = self.world_settings();
+        crate::seed_finder::parse_bedrock_seed(&ws.seed)
     }
 
     /// Lists map markers (spawn, players, block entities, actors) within the visible chunk viewport.

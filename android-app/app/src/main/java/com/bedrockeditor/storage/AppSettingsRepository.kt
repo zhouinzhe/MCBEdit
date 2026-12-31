@@ -32,7 +32,8 @@ data class AppPreferences(
     // Map & Performance
     val defaultShowChunkGrid: Boolean = true,
     val defaultShowMarkers: Boolean = true,
-    val defaultShowSeedLayer: Boolean = false,
+    val defaultShowSeedBiomes: Boolean = true,
+    val defaultShowSeedLayer: Boolean = true,
     val tileCacheSize: Int = 512,
 
     // Seed Map & ChunkBase
@@ -69,7 +70,8 @@ class AppSettingsRepository(context: Context) {
         dynamicColor = prefs.getBoolean("dynamic_color", true),
         defaultShowChunkGrid = prefs.getBoolean("default_chunk_grid", true),
         defaultShowMarkers = prefs.getBoolean("default_markers", true),
-        defaultShowSeedLayer = prefs.getBoolean("default_seed_layer", false),
+        defaultShowSeedBiomes = prefs.getBoolean("default_seed_biomes", true),
+        defaultShowSeedLayer = prefs.getBoolean("default_seed_layer", true),
         tileCacheSize = prefs.getInt("tile_cache_size", 512).coerceIn(128, 1024),
         defaultSeedMapMode = SeedMapMode.fromKey(prefs.getString("seed_map_mode", SeedMapMode.NATIVE_LAYER.key)),
         chunkBasePlatform = prefs.getString("chunkbase_platform", "bedrock_1_21_60") ?: "bedrock_1_21_60",
@@ -89,6 +91,7 @@ class AppSettingsRepository(context: Context) {
             .putBoolean("dynamic_color", next.dynamicColor)
             .putBoolean("default_chunk_grid", next.defaultShowChunkGrid)
             .putBoolean("default_markers", next.defaultShowMarkers)
+            .putBoolean("default_seed_biomes", next.defaultShowSeedBiomes)
             .putBoolean("default_seed_layer", next.defaultShowSeedLayer)
             .putInt("tile_cache_size", next.tileCacheSize)
             .putString("seed_map_mode", next.defaultSeedMapMode.key)

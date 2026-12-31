@@ -138,7 +138,7 @@ fun HomeScreen(
                 },
                 actions = {
                     FilledTonalIconButton(onClick = { vm.openSeedFinder(fromWorkbench = false) }) {
-                        Icon(Icons.Default.Explore, contentDescription = "种子地图 / ChunkBase")
+                        Icon(Icons.Default.Explore, contentDescription = "离线种子地图")
                     }
                     IconButton(onClick = { vm.setShowDiagnostics(true) }) {
                         Icon(Icons.Default.Security, contentDescription = "SukiSU Nova / Root 诊断")

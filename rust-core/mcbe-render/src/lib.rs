@@ -6,6 +6,7 @@ use std::num::NonZeroUsize;
 use std::sync::Mutex;
 
 use lru::LruCache;
+use mcbe_cubiomes::BiomeGenerator;
 use mcbe_leveldb::LevelDb;
 use mcbe_world::chunk::ChunkSurfaceSummary;
 use mcbe_world::Dimension;
@@ -56,6 +57,10 @@ pub struct RenderOptions {
     pub layer: RenderLayer,
     pub show_slime_chunks: bool,
     pub show_chunk_grid: bool,
+    /// When enabled, ungenerated chunks seamlessly display ChunkBase-style offline `cubiomes`
+    /// predicted biome maps underneath explored real terrain.
+    #[serde(default)]
+    pub show_seed_biomes: bool,
 }
 
 impl Default for RenderOptions {
@@ -64,6 +69,7 @@ impl Default for RenderOptions {
             layer: RenderLayer::Surface,
             show_slime_chunks: false,
             show_chunk_grid: false,
+            show_seed_biomes: false,
         }
     }
 }
@@ -117,10 +123,14 @@ impl TileRenderer {
 
     /// Renders (or returns cached) 128x128 ARGB8888 pixel buffer at the requested `lod` (0..=2).
     /// Uses `generated_chunks` pre-index when provided to skip empty chunks in O(1) without touching LevelDB.
+    /// When `opts.show_seed_biomes` is true and `seed_biome_gen` is provided, ungenerated chunks render
+    /// crisp offline `cubiomes` predicted biome maps seamlessly around explored terrain.
+    #[allow(clippy::too_many_arguments)]
     pub fn render_tile_lod(
         &self,
         db: &LevelDb,
         generated_chunks: Option<&HashSet<(i32, i32)>>,
+        seed_biome_gen: Option<&BiomeGenerator>,
         tile_x: i32,
         tile_z: i32,
         lod: u8,
@@ -181,6 +191,14 @@ impl TileRenderer {
             })
             .collect();
 
+        // Precompute batch offline biome grid ONLY if seed biome underlay is enabled AND this tile has ungenerated chunks
+        let has_ungenerated = summaries.iter().any(|s| s.is_none());
+        let seed_biome_grid = if opts.show_seed_biomes && has_ungenerated {
+            seed_biome_gen.map(|gen| sample_tile_biome_grid(gen, base_cx, base_cz, lod))
+        } else {
+            None
+        };
+
         let mut pixels = vec![0xFF12_161Eu32; TILE_SIZE_PX * TILE_SIZE_PX];
         let side_u = chunks_per_side as usize;
         let chunk_px = 16 / sample_step;
@@ -200,16 +218,31 @@ impl TileRenderer {
 
             match summary_opt {
                 None => {
-                    let base = ungenerated_checker(cx, cz);
-                    fill_rect_chunk(
-                        &mut pixels,
-                        px_x0,
-                        px_z0,
-                        chunk_px,
-                        base,
-                        is_slime,
-                        draw_grid,
-                    );
+                    if let Some((ref grid, grid_side, px_per_cell)) = seed_biome_grid {
+                        fill_seed_biome_chunk(
+                            &mut pixels,
+                            px_x0,
+                            px_z0,
+                            chunk_px,
+                            grid,
+                            grid_side,
+                            px_per_cell,
+                            0.80,
+                            is_slime,
+                            draw_grid,
+                        );
+                    } else {
+                        let base = ungenerated_checker(cx, cz);
+                        fill_rect_chunk(
+                            &mut pixels,
+                            px_x0,
+                            px_z0,
+                            chunk_px,
+                            base,
+                            is_slime,
+                            draw_grid,
+                        );
+                    }
                 }
                 Some(sum) => {
                     let north_c = if dz > 0 { summaries[i - side_u].as_ref() } else { None };
@@ -267,8 +300,142 @@ impl TileRenderer {
         dim: Dimension,
         opts: RenderOptions,
     ) -> Vec<u32> {
-        self.render_tile_lod(db, None, tile_x, tile_z, 0, dim, opts)
+        self.render_tile_lod(db, None, None, tile_x, tile_z, 0, dim, opts)
             .unwrap_or_else(|_| vec![0xFF14_161Cu32; TILE_SIZE_PX * TILE_SIZE_PX])
+    }
+}
+
+/// Renders a standalone full-brightness ChunkBase-style offline biome map tile (128x128 ARGB)
+/// for any arbitrary seed without requiring an open LevelDB world.
+///
+/// Supports dyadic LOD 0..=6 so continent-scale Seed Map views render in <30 tiles total:
+/// - LOD 0: 128 blocks/tile  (scale 4,   32x32 cells)
+/// - LOD 1: 256 blocks/tile  (scale 4,   64x64 cells)
+/// - LOD 2: 512 blocks/tile  (scale 16,  32x32 cells)
+/// - LOD 3: 1024 blocks/tile (scale 16,  64x64 cells)
+/// - LOD 4: 2048 blocks/tile (scale 32,  64x64 cells)
+/// - LOD 5: 4096 blocks/tile (scale 64,  64x64 cells)
+/// - LOD 6: 8192 blocks/tile (scale 128, 64x64 cells)
+pub fn render_seed_biome_tile(
+    gen: &BiomeGenerator,
+    tile_x: i32,
+    tile_z: i32,
+    lod: u8,
+    dim: Dimension,
+    show_slime_chunks: bool,
+    show_chunk_grid: bool,
+) -> Vec<u32> {
+    let lod = lod.min(6);
+    let chunks_per_side: i32 = 8 << lod;
+    let base_cx = tile_x.saturating_mul(chunks_per_side);
+    let base_cz = tile_z.saturating_mul(chunks_per_side);
+
+    let (grid, grid_side, px_per_cell) = sample_tile_biome_grid(gen, base_cx, base_cz, lod);
+    let mut pixels = vec![0xFF12_161Eu32; TILE_SIZE_PX * TILE_SIZE_PX];
+
+    if lod <= 2 {
+        let chunk_px = TILE_SIZE_PX / (chunks_per_side as usize);
+        let draw_grid = show_chunk_grid && lod <= 1;
+        for dz in 0..chunks_per_side {
+            for dx in 0..chunks_per_side {
+                let cx = base_cx + dx;
+                let cz = base_cz + dz;
+                let is_slime = show_slime_chunks
+                    && dim == Dimension::Overworld
+                    && slime::is_slime_chunk(cx, cz);
+                fill_seed_biome_chunk(
+                    &mut pixels,
+                    (dx as usize) * chunk_px,
+                    (dz as usize) * chunk_px,
+                    chunk_px,
+                    &grid,
+                    grid_side,
+                    px_per_cell,
+                    0.96,
+                    is_slime,
+                    draw_grid,
+                );
+            }
+        }
+    } else {
+        // Wide-overview LOD 3..=6: fill entire 128x128 tile directly from the biome grid
+        fill_seed_biome_chunk(
+            &mut pixels,
+            0,
+            0,
+            TILE_SIZE_PX,
+            &grid,
+            grid_side,
+            px_per_cell,
+            0.96,
+            false,
+            false,
+        );
+    }
+    pixels
+}
+
+fn sample_tile_biome_grid(
+    gen: &BiomeGenerator,
+    base_cx: i32,
+    base_cz: i32,
+    lod: u8,
+) -> (Vec<i32>, usize, usize) {
+    let (scale, grid_side, px_per_cell): (i32, usize, usize) = match lod {
+        0 => (4, 32, 4),
+        1 => (4, 64, 2),
+        2 => (16, 32, 4),
+        3 => (16, 64, 2),
+        4 => (32, 64, 2),
+        5 => (64, 64, 2),
+        _ => (128, 64, 2),
+    };
+    let start_x = (base_cx as i64 * 16).div_euclid(scale as i64) as i32;
+    let start_z = (base_cz as i64 * 16).div_euclid(scale as i64) as i32;
+    let grid = gen.gen_biomes_2d(scale, start_x, start_z, grid_side, grid_side, 16);
+    (grid, grid_side, px_per_cell)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fill_seed_biome_chunk(
+    pixels: &mut [u32],
+    px_x0: usize,
+    px_z0: usize,
+    chunk_px: usize,
+    grid: &[i32],
+    grid_side: usize,
+    px_per_cell: usize,
+    brightness: f32,
+    is_slime: bool,
+    show_grid: bool,
+) {
+    for oz in 0..chunk_px {
+        let py = px_z0 + oz;
+        let gz = (py / px_per_cell).min(grid_side - 1);
+        let row = py * TILE_SIZE_PX + px_x0;
+        let edge_z = (py % px_per_cell) == 0;
+        for ox in 0..chunk_px {
+            let px = px_x0 + ox;
+            let gx = (px / px_per_cell).min(grid_side - 1);
+            let bid = grid[gz * grid_side + gx];
+            let mut rgb = palette::biome_map_rgb(bid);
+
+            // Crisp ChunkBase-style subtle 1px biome boundary contour
+            let edge_x = (px % px_per_cell) == 0;
+            let border = (edge_x && gx > 0 && grid[gz * grid_side + (gx - 1)] != bid)
+                || (edge_z && gz > 0 && grid[(gz - 1) * grid_side + gx] != bid);
+            let factor = if border { brightness * 0.84 } else { brightness };
+            rgb = scale_rgb(rgb, factor);
+
+            let mut c = rgb_to_argb(rgb);
+            if is_slime {
+                c = blend_argb(c, 0x4C22_E050);
+            }
+            if show_grid && (ox == 0 || oz == 0) {
+                c = blend_argb(c, 0x38FF_FFFF);
+            }
+            pixels[row + ox] = c;
+        }
     }
 }
 
@@ -429,7 +596,7 @@ mod tests {
         let renderer = TileRenderer::new(64);
         for lod in 0..=2 {
             let tile = renderer
-                .render_tile_lod(&db, None, 0, 0, lod, Dimension::Overworld, RenderOptions::default())
+                .render_tile_lod(&db, None, None, 0, 0, lod, Dimension::Overworld, RenderOptions::default())
                 .unwrap();
             assert_eq!(tile.len(), TILE_SIZE_PX * TILE_SIZE_PX);
             let grass_px = tile[0];
@@ -440,10 +607,40 @@ mod tests {
 
         // At LOD 0 (exact 1:1 block = pixel), chunk (1,0) starts at px x = 16
         let exact = renderer
-            .render_tile_lod(&db, None, 0, 0, 0, Dimension::Overworld, RenderOptions::default())
+            .render_tile_lod(&db, None, None, 0, 0, 0, Dimension::Overworld, RenderOptions::default())
             .unwrap();
         let water_px = exact[16];
         assert!((water_px & 0xFF) > ((water_px >> 16) & 0xFF));
+
+        // Verify unexplored seed biome underlay fills empty chunks cleanly
+        let bg = mcbe_world::seed_finder::cached_biome_generator(12345, Dimension::Overworld).unwrap();
+        let with_biomes = renderer
+            .render_tile_lod(
+                &db,
+                None,
+                Some(&bg),
+                0,
+                0,
+                0,
+                Dimension::Overworld,
+                RenderOptions {
+                    show_seed_biomes: true,
+                    ..RenderOptions::default()
+                },
+            )
+            .unwrap();
+        // Chunk (3,3) is ungenerated -> should NOT be dark checker (0xFF141821 / 0xFF191E29)
+        let ungen_px = with_biomes[(3 * 16 + 4) * TILE_SIZE_PX + (3 * 16 + 4)];
+        assert_ne!(ungen_px, 0xFF14_1821);
+        assert_ne!(ungen_px, 0xFF19_1E29);
+
+        for dim in [Dimension::Overworld, Dimension::Nether, Dimension::TheEnd] {
+            let dgen = mcbe_world::seed_finder::cached_biome_generator(12345, dim).unwrap();
+            for lod in 0..=6 {
+                let standalone = render_seed_biome_tile(&dgen, 0, 0, lod, dim, true, true);
+                assert_eq!(standalone.len(), TILE_SIZE_PX * TILE_SIZE_PX);
+            }
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }

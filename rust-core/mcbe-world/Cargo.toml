@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+mcbe-cubiomes = { path = "../mcbe-cubiomes" }
 mcbe-leveldb = { path = "../mcbe-leveldb" }
 mcbe-nbt = { path = "../mcbe-nbt" }
 serde.workspace = true

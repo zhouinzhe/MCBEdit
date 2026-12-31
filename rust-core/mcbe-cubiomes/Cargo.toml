@@ -1,0 +1,8 @@
+[package]
+name = "mcbe-cubiomes"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+description = "Safe Rust FFI bindings to MIT-licensed Cubitect/cubiomes 1.18–1.21+ biome generator with Bedrock biome ID normalization"
+
+[dependencies]

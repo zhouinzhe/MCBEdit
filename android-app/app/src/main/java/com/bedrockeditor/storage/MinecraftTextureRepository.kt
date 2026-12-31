@@ -249,6 +249,31 @@ class MinecraftTextureRepository(private val context: Context) {
         )
     }
 
+    /**
+     * Fast O(1) lookup returning the crisp 32×32 ChunkBase-style pixel icon for a Bedrock structure
+     * (e.g. `village`, `ancient_city`, `trial_chamber`, `stronghold`, `end_city`) directly from the
+     * bundled sprite atlas (`struct:<id>`).
+     */
+    fun getStructureSprite(structureId: String): ItemTextureSprite? {
+        if (structureId.isBlank()) return null
+        val key = "struct:${structureId.trim().lowercase()}"
+        val meta = bundledMeta ?: return null
+        val tileIndex = bundledItems[key] ?: return null
+        val atlas = ensureBundledAtlasBitmap() ?: return null
+        val cols = meta.columns.coerceAtLeast(1)
+        val tileSize = meta.tileSize.coerceAtLeast(16)
+        val col = tileIndex % cols
+        val row = tileIndex / cols
+        val x = col * tileSize
+        val y = row * tileSize
+        if (x + tileSize > atlas.width || y + tileSize > atlas.height) return null
+        return ItemTextureSprite(
+            bitmap = atlas,
+            srcOffset = IntOffset(x, y),
+            srcSize = IntSize(tileSize, tileSize),
+        )
+    }
+
     private fun resolveBundledTileIndex(short: String): Int? {
         bundledItems[short]?.let { return it }
         if (short.startsWith("waxed_")) {

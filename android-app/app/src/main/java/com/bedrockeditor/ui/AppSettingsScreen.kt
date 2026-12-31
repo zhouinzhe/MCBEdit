@@ -182,8 +182,14 @@ fun AppSettingsScreen(
                     onCheckedChange = { v -> vm.updateAppPreferences { it.copy(defaultShowMarkers = v) } },
                 )
                 SettingsSwitchRow(
+                    title = "打开地图时默认显示未探索种子群系底图",
+                    subtitle = "在尚未生成的空白区块无缝显示内置 cubiomes 离线群系彩色底图，与已探索 1:1 地形自然衔接",
+                    checked = prefs.defaultShowSeedBiomes,
+                    onCheckedChange = { v -> vm.updateAppPreferences { it.copy(defaultShowSeedBiomes = v) } },
+                )
+                SettingsSwitchRow(
                     title = "打开地图时默认叠加种子遗迹图层",
-                    subtitle = "在存档俯视地图上自动实时渲染 ChunkBase 风格遗迹徽章",
+                    subtitle = "在存档俯视地图上实时渲染 22 种像素遗迹图标，并自动按离线群系过滤假阳性坐标",
                     checked = prefs.defaultShowSeedLayer,
                     onCheckedChange = { v -> vm.updateAppPreferences { it.copy(defaultShowSeedLayer = v) } },
                 )
@@ -208,19 +214,20 @@ fun AppSettingsScreen(
                 }
             }
 
-            // 3. 种子地图与 ChunkBase 接入
-            SettingsSectionCard(icon = Icons.Default.Explore, title = "种子地图与 ChunkBase 接入") {
-                Text("默认种子地图视图", style = MaterialTheme.typography.labelLarge)
+            // 3. 离线种子地图设置
+            SettingsSectionCard(icon = Icons.Default.Explore, title = "离线种子地图与遗迹扫描") {
+                Text("种子遗迹图层默认扫描半径", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SeedMapMode.entries.forEach { mode ->
+                    listOf(1500, 3000, 6000, 12000).forEach { r ->
                         FilterChip(
-                            selected = prefs.defaultSeedMapMode == mode,
-                            onClick = { vm.updateAppPreferences { it.copy(defaultSeedMapMode = mode) } },
-                            label = { Text(mode.label) },
+                            selected = prefs.defaultSeedScanRadius == r,
+                            onClick = { vm.updateAppPreferences { it.copy(defaultSeedScanRadius = r) } },
+                            label = { Text("${r} 格") },
                         )
                     }
                 }
-                Text("ChunkBase 默认基岩版目标版本", style = MaterialTheme.typography.labelLarge)
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                Text("外部浏览器核对目标版本（可选）", style = MaterialTheme.typography.labelLarge)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -230,16 +237,6 @@ fun AppSettingsScreen(
                             selected = prefs.chunkBasePlatform == id,
                             onClick = { vm.updateAppPreferences { it.copy(chunkBasePlatform = id) } },
                             label = { Text(label) },
-                        )
-                    }
-                }
-                Text("种子遗迹图层默认扫描半径", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(1500, 3000, 6000, 12000).forEach { r ->
-                        FilterChip(
-                            selected = prefs.defaultSeedScanRadius == r,
-                            onClick = { vm.updateAppPreferences { it.copy(defaultSeedScanRadius = r) } },
-                            label = { Text("${r} 格") },
                         )
                     }
                 }

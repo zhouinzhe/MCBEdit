@@ -31,6 +31,16 @@ object NativeWorldBridge {
         layerName: String,
         showSlime: Boolean,
         showGrid: Boolean,
+        showSeedBiomes: Boolean,
+    ): IntArray
+    private external fun nativeRenderSeedBiomeTile(
+        seedStr: String,
+        dimId: Int,
+        tileX: Int,
+        tileZ: Int,
+        lod: Int,
+        showSlime: Boolean,
+        showGrid: Boolean,
     ): IntArray
     private external fun nativeInspectBlock(handle: Long, blockX: Int, blockZ: Int, dimId: Int): String
     private external fun nativeListMarkers(
@@ -104,7 +114,18 @@ object NativeWorldBridge {
         layer: String,
         showSlime: Boolean,
         showGrid: Boolean,
-    ): IntArray = nativeRenderTileLod(handle, tileX, tileZ, lod, dimId, layer, showSlime, showGrid)
+        showSeedBiomes: Boolean = false,
+    ): IntArray = nativeRenderTileLod(handle, tileX, tileZ, lod, dimId, layer, showSlime, showGrid, showSeedBiomes)
+
+    fun renderSeedBiomeTile(
+        seed: String,
+        dimId: Int,
+        tileX: Int,
+        tileZ: Int,
+        lod: Int,
+        showSlime: Boolean,
+        showGrid: Boolean,
+    ): IntArray = nativeRenderSeedBiomeTile(seed, dimId, tileX, tileZ, lod, showSlime, showGrid)
 
     fun inspectBlock(handle: Long, blockX: Int, blockZ: Int, dimId: Int): BlockInspect =
         json.decodeFromString(nativeInspectBlock(handle, blockX, blockZ, dimId))

@@ -1,21 +1,14 @@
 package com.bedrockeditor.ui
 
-import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.net.Uri
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +19,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,15 +32,15 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
@@ -68,15 +60,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -86,13 +75,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -102,14 +92,15 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
+import com.bedrockeditor.bridge.MapMarker
 import com.bedrockeditor.bridge.NativeWorldBridge
 import com.bedrockeditor.bridge.StructureLocation
 import com.bedrockeditor.bridge.StructureTypeInfo
-import com.bedrockeditor.storage.AppPreferences
-import com.bedrockeditor.storage.SeedMapMode
+import com.bedrockeditor.storage.ItemTextureSprite
 import kotlinx.coroutines.delay
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -119,10 +110,11 @@ import kotlin.math.roundToInt
 import kotlin.random.Random
 
 /**
- * Compact 1-character ChunkBase-style emblem for each Bedrock structure type.
+ * Fallback 1-character emblem if a structure sprite is unavailable.
  */
 internal fun structureEmblem(structureId: String): String = when (structureId) {
     "village" -> "村"
+    "stronghold" -> "要"
     "ancient_city" -> "古"
     "trial_chamber" -> "试"
     "mansion" -> "府"
@@ -135,19 +127,78 @@ internal fun structureEmblem(structureId: String): String = when (structureId) {
     "trail_ruins" -> "迹"
     "shipwreck" -> "船"
     "ocean_ruins" -> "海"
+    "buried_treasure" -> "宝"
+    "mineshaft" -> "矿"
     "ruined_portal", "ruined_portal_nether" -> "门"
-    "nether_fortress" -> "要"
-    "bastion" -> "堡"
+    "nether_fortress" -> "堡"
+    "bastion" -> "猪"
+    "nether_fossil" -> "骨"
     "end_city" -> "末"
     else -> "遗"
 }
 
 /**
- * Reusable ChunkBase-style circular structure pin badge renderer for both the
- * standalone Seed Map canvas and the World Map workbench overlay.
+ * Crisp ChunkBase-style pixel structure icon badge for Compose UI (filter chips, list items, popups).
+ */
+@Composable
+internal fun StructurePixelIcon(
+    structureId: String,
+    sprite: ItemTextureSprite?,
+    colorHex: Long,
+    size: Dp = 22.dp,
+    active: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    val accent = Color(colorHex)
+    Box(
+        modifier = modifier
+            .size(size)
+            .alpha(if (active) 1f else 0.45f)
+            .clip(CircleShape)
+            .background(if (sprite != null) Color(0xFFF8FAFC) else accent)
+            .border(
+                width = 1.5.dp,
+                color = if (active) accent else accent.copy(alpha = 0.55f),
+                shape = CircleShape,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (sprite != null) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(2.dp),
+            ) {
+                val side = minOf(this.size.width, this.size.height).roundToInt().coerceAtLeast(8)
+                val ox = ((this.size.width - side) / 2f).roundToInt()
+                val oy = ((this.size.height - side) / 2f).roundToInt()
+                drawImage(
+                    image = sprite.bitmap,
+                    srcOffset = sprite.srcOffset,
+                    srcSize = sprite.srcSize,
+                    dstOffset = IntOffset(ox, oy),
+                    dstSize = IntSize(side, side),
+                    filterQuality = FilterQuality.None,
+                )
+            }
+        } else {
+            Text(
+                text = structureEmblem(structureId),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
+/**
+ * Reusable ChunkBase-style pixel structure pin badge renderer for both the
+ * standalone offline Seed Map canvas and the World Map workbench overlay.
  */
 internal fun DrawScope.drawChunkBaseStructurePin(
     loc: StructureLocation,
+    sprite: ItemTextureSprite?,
     sx: Float,
     sy: Float,
     densityPx: Float,
@@ -158,54 +209,89 @@ internal fun DrawScope.drawChunkBaseStructurePin(
     labelStrokePaint: Paint,
 ) {
     val isVerified = loc.biomeStatus == "verified"
-    val baseRadius = (if (selected) 15.5f else if (isVerified) 12.5f else 11f) * densityPx
+    val baseRadius = (if (selected) 17.5f else if (isVerified) 14.5f else 13.5f) * densityPx
     val fillColor = Color(loc.colorHex)
 
     // Selection glow ring
     if (selected) {
         drawCircle(
-            color = Color(0xFFFACC15).copy(alpha = 0.38f),
-            radius = baseRadius + 6f * densityPx,
+            color = Color(0xFFFACC15).copy(alpha = 0.40f),
+            radius = baseRadius + 6.5f * densityPx,
             center = Offset(sx, sy),
         )
     }
 
-    // Verified biome emerald outer halo
-    if (isVerified) {
-        drawCircle(
-            color = Color(0xFF22C55E),
-            radius = baseRadius + 2.8f * densityPx,
-            center = Offset(sx, sy),
-        )
-    }
-
-    // Dark drop shadow + crisp white border + colored circular medallion
+    // Soft drop shadow
     drawCircle(
-        color = Color.Black.copy(alpha = 0.65f),
-        radius = baseRadius + 1.8f * densityPx,
-        center = Offset(sx, sy + 1.2f * densityPx),
+        color = Color.Black.copy(alpha = 0.58f),
+        radius = baseRadius + 2.0f * densityPx,
+        center = Offset(sx, sy + 1.5f * densityPx),
     )
+
+    // Outer status rim (gold when selected, emerald when verified in LevelDB, crisp white otherwise)
+    val rimColor = when {
+        selected -> Color(0xFFFACC15)
+        isVerified -> Color(0xFF22C55E)
+        else -> Color.White
+    }
     drawCircle(
-        color = if (selected) Color(0xFFFACC15) else Color.White,
-        radius = baseRadius + 1.4f * densityPx,
+        color = rimColor,
+        radius = baseRadius + (if (selected || isVerified) 2.2f else 1.5f) * densityPx,
         center = Offset(sx, sy),
     )
+
+    // Structure accent ring
     drawCircle(
         color = fillColor,
         radius = baseRadius,
         center = Offset(sx, sy),
     )
 
-    // Centered 1-char Chinese emblem
     val canvas = drawContext.canvas.nativeCanvas
-    emblemPaint.textSize = (if (selected) 12.5f else 10.5f) * densityPx
-    val fm = emblemPaint.fontMetrics
-    val textY = sy - (fm.ascent + fm.descent) / 2f
-    canvas.drawText(structureEmblem(loc.structureId), sx, textY, emblemPaint)
+    if (sprite != null) {
+        // High-contrast light backing disk so dark & light pixel icons pop on every biome color
+        drawCircle(
+            color = Color(0xFFF8FAFC),
+            radius = (baseRadius - 2.0f * densityPx).coerceAtLeast(4f),
+            center = Offset(sx, sy),
+        )
+        val iconPx = (baseRadius * 1.44f).roundToInt().coerceAtLeast(14)
+        val halfIcon = iconPx / 2
+        drawImage(
+            image = sprite.bitmap,
+            srcOffset = sprite.srcOffset,
+            srcSize = sprite.srcSize,
+            dstOffset = IntOffset(sx.roundToInt() - halfIcon, sy.roundToInt() - halfIcon),
+            dstSize = IntSize(iconPx, iconPx),
+            filterQuality = FilterQuality.None,
+        )
+    } else {
+        // Fallback 1-char emblem
+        emblemPaint.textSize = (if (selected) 12.5f else 10.5f) * densityPx
+        val fm = emblemPaint.fontMetrics
+        val textY = sy - (fm.ascent + fm.descent) / 2f
+        canvas.drawText(structureEmblem(loc.structureId), sx, textY, emblemPaint)
+    }
+
+    // Tiny emerald verification badge dot at top-right for explored LevelDB chunks
+    if (isVerified) {
+        val bx = sx + baseRadius * 0.72f
+        val by = sy - baseRadius * 0.72f
+        drawCircle(
+            color = Color.White,
+            radius = 4.4f * densityPx,
+            center = Offset(bx, by),
+        )
+        drawCircle(
+            color = Color(0xFF16A34A),
+            radius = 3.2f * densityPx,
+            center = Offset(bx, by),
+        )
+    }
 
     if (showLabel) {
         val label = if (selected) "${loc.zhName} (${loc.blockX}, ${loc.blockZ})" else loc.zhName
-        val ly = sy + baseRadius + 12f * densityPx
+        val ly = sy + baseRadius + 12.5f * densityPx
         canvas.drawText(label, sx, ly, labelStrokePaint)
         canvas.drawText(label, sx, ly, labelFillPaint)
     }
@@ -226,12 +312,12 @@ internal fun createStructureLabelFillPaint(densityPx: Float): Paint = Paint(Pain
 }
 
 internal fun createStructureLabelStrokePaint(densityPx: Float): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    color = android.graphics.Color.argb(220, 12, 16, 22)
+    color = android.graphics.Color.argb(230, 10, 14, 20)
     textSize = 10.5f * densityPx
     textAlign = Paint.Align.CENTER
     typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     style = Paint.Style.STROKE
-    strokeWidth = 3.2f * densityPx
+    strokeWidth = 3.4f * densityPx
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -249,13 +335,14 @@ fun SeedFinderScreen(
     var dim by remember(state.seedQueryDim) { mutableIntStateOf(state.seedQueryDim) }
     var mapCenterX by remember(state.seedQueryCenterX) { mutableFloatStateOf(state.seedQueryCenterX.toFloat()) }
     var mapCenterZ by remember(state.seedQueryCenterZ) { mutableFloatStateOf(state.seedQueryCenterZ.toFloat()) }
-    // Seed map default scale: ~0.08 px/block (shows ~5000 blocks across a 400dp phone screen like ChunkBase)
+    // Default scale ~0.085 px/block: shows ~5000 blocks across a phone screen with full offline biome tiles
     var pixelsPerBlock by remember { mutableFloatStateOf(0.085f) }
     var canvasSize by remember { mutableStateOf(IntSize(1, 1)) }
     var showListView by remember { mutableStateOf(false) }
+    var showSlimeOverlay by remember { mutableStateOf(false) }
+    var showChunkGridOverlay by remember { mutableStateOf(true) }
     var selectedPin by remember { mutableStateOf<StructureLocation?>(null) }
     var showJumpDialog by remember { mutableStateOf(false) }
-    var webReloadNonce by remember { mutableIntStateOf(0) }
 
     var selectedIds by remember(state.selectedStructureIds, dim) {
         val forDim = state.selectedStructureIds.filter { id ->
@@ -272,23 +359,7 @@ fun SeedFinderScreen(
         allStructureTypes.filter { it.dimension == dim }
     }
 
-    val currentChunkBaseUrl = remember(
-        seedText,
-        dim,
-        mapCenterX.roundToInt(),
-        mapCenterZ.roundToInt(),
-        state.appPreferences.chunkBasePlatform,
-    ) {
-        vm.buildChunkBaseUrl(
-            seed = seedText.ifBlank { state.worldSummary?.seed ?: "0" },
-            dim = dim,
-            x = mapCenterX.roundToInt(),
-            z = mapCenterZ.roundToInt(),
-            platformOverride = state.appPreferences.chunkBasePlatform,
-        )
-    }
-
-    // Auto-calculate visible radius from canvas size & zoom for smooth ChunkBase panning
+    // Auto-calculate visible radius from canvas size & zoom for smooth offline panning
     val viewportRadiusBlocks = remember(canvasSize, pixelsPerBlock) {
         if (canvasSize.width <= 1 || canvasSize.height <= 1) {
             state.appPreferences.defaultSeedScanRadius
@@ -301,9 +372,8 @@ fun SeedFinderScreen(
     val bucketX = floor(mapCenterX / bucketStep).toInt()
     val bucketZ = floor(mapCenterZ / bucketStep).toInt()
 
-    // Debounced auto-refresh on pan/zoom/seed/dimension/filter changes when in NATIVE_LAYER mode
+    // Debounced auto-refresh on pan/zoom/seed/dimension/filter changes
     LaunchedEffect(
-        state.seedMapMode,
         seedText,
         dim,
         bucketX,
@@ -311,10 +381,9 @@ fun SeedFinderScreen(
         viewportRadiusBlocks / 512,
         selectedIds,
     ) {
-        if (state.seedMapMode != SeedMapMode.NATIVE_LAYER) return@LaunchedEffect
         val clean = seedText.trim()
         if (clean.isEmpty() || selectedIds.isEmpty()) return@LaunchedEffect
-        delay(220)
+        delay(200)
         vm.runSeedStructureSearch(
             seed = clean,
             dim = dim,
@@ -346,17 +415,13 @@ fun SeedFinderScreen(
                 title = {
                     Column {
                         Text(
-                            "种子地图 (Seed Map)",
+                            "离线种子地图 (Seed Map)",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                         )
                         Text(
-                            if (state.seedMapMode == SeedMapMode.NATIVE_LAYER) {
-                                "ChunkBase 风格离线图层 · 18 种基岩结构"
-                            } else {
-                                "ChunkBase 在线地图 · ${state.appPreferences.chunkBasePlatform}"
-                            },
+                            "内置 cubiomes 群系底图 · ${allStructureTypes.size} 种基岩遗迹",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -365,28 +430,29 @@ fun SeedFinderScreen(
                     }
                 },
                 actions = {
-                    if (state.seedMapMode == SeedMapMode.NATIVE_LAYER) {
-                        IconButton(onClick = { showListView = !showListView }) {
-                            Icon(
-                                imageVector = if (showListView) Icons.Default.Map else Icons.AutoMirrored.Filled.List,
-                                contentDescription = if (showListView) "切回图层地图" else "切到坐标列表",
+                    IconButton(onClick = { showListView = !showListView }) {
+                        Icon(
+                            imageVector = if (showListView) Icons.Default.Map else Icons.AutoMirrored.Filled.List,
+                            contentDescription = if (showListView) "切回图层地图" else "切到坐标列表",
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            val url = vm.buildChunkBaseUrl(
+                                seed = seedText.ifBlank { state.worldSummary?.seed ?: "0" },
+                                dim = dim,
+                                x = mapCenterX.roundToInt(),
+                                z = mapCenterZ.roundToInt(),
+                                platformOverride = state.appPreferences.chunkBasePlatform,
                             )
-                        }
-                    } else {
-                        IconButton(onClick = { webReloadNonce++ }) {
-                            Icon(Icons.Default.Refresh, contentDescription = "重新加载 ChunkBase")
-                        }
-                        IconButton(
-                            onClick = {
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentChunkBaseUrl)))
-                                }.onFailure {
-                                    vm.showToast("无法打开外部浏览器")
-                                }
-                            },
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "用外部浏览器打开")
-                        }
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            }.onFailure {
+                                vm.showToast("无法打开外部浏览器")
+                            }
+                        },
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "在外部浏览器核对")
                     }
                 },
             )
@@ -468,226 +534,196 @@ fun SeedFinderScreen(
                 }
             }
 
-            // Dual-Mode Tab Switcher: Native Offline Layer vs ChunkBase Online
-            val activeTabIdx = if (state.seedMapMode == SeedMapMode.NATIVE_LAYER) 0 else 1
-            PrimaryTabRow(selectedTabIndex = activeTabIdx) {
-                Tab(
-                    selected = activeTabIdx == 0,
-                    onClick = { vm.setSeedMapMode(SeedMapMode.NATIVE_LAYER) },
-                    text = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(Icons.Default.Explore, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text("原生离线图层", maxLines = 1)
-                        }
-                    },
-                )
-                Tab(
-                    selected = activeTabIdx == 1,
-                    onClick = { vm.setSeedMapMode(SeedMapMode.CHUNKBASE_WEB) },
-                    text = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text("ChunkBase 在线", maxLines = 1)
-                        }
-                    },
-                )
-            }
+            // Main Offline Biome + Structure Map Area or List View
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                ) {
+                    if (showListView) {
+                        SeedResultsListView(
+                            results = state.seedResults,
+                            hasOpenWorld = hasOpenWorld,
+                            searching = state.seedSearching,
+                            getSprite = { vm.getStructureTexture(it) },
+                            onCopyTp = { loc ->
+                                val cmd = "/tp @s ${loc.blockX} ${loc.suggestedY} ${loc.blockZ}"
+                                clipboard.setText(AnnotatedString(cmd))
+                                vm.showToast("已复制指令：$cmd")
+                            },
+                            onLocateOnSeedMap = { loc ->
+                                mapCenterX = loc.blockX.toFloat()
+                                mapCenterZ = loc.blockZ.toFloat()
+                                pixelsPerBlock = pixelsPerBlock.coerceAtLeast(0.16f)
+                                selectedPin = loc
+                                showListView = false
+                            },
+                            onJumpWorldMap = { vm.jumpToStructureOnMap(it) },
+                            onTeleportPlayer = { loc ->
+                                vm.teleportLocalPlayerTo(loc.blockX, loc.suggestedY, loc.blockZ, loc.dimension)
+                            },
+                        )
+                    } else {
+                        NativeSeedMapLayerCanvas(
+                            vm = vm,
+                            dim = dim,
+                            seedText = seedText,
+                            biomeTileRevision = state.seedBiomeTileRevision,
+                            showSlime = showSlimeOverlay,
+                            showGrid = showChunkGridOverlay,
+                            results = state.seedResults,
+                            markers = if (hasOpenWorld && dim == state.currentDimension) state.markers else emptyList(),
+                            centerX = mapCenterX,
+                            centerZ = mapCenterZ,
+                            pixelsPerBlock = pixelsPerBlock,
+                            selectedPin = selectedPin,
+                            onCanvasSizeChanged = { canvasSize = it },
+                            onTransform = { nextX, nextZ, nextPpb ->
+                                mapCenterX = nextX
+                                mapCenterZ = nextZ
+                                pixelsPerBlock = nextPpb
+                            },
+                            onSelectPin = { selectedPin = it },
+                        )
 
-            when (state.seedMapMode) {
-                SeedMapMode.NATIVE_LAYER -> {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        Box(
+                        // Top-Start Status Pill + Slime / Grid Quick Toggles
+                        Column(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
+                                .align(Alignment.TopStart)
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            if (showListView) {
-                                SeedResultsListView(
-                                    results = state.seedResults,
-                                    hasOpenWorld = hasOpenWorld,
-                                    searching = state.seedSearching,
-                                    onCopyTp = { loc ->
-                                        val cmd = "/tp @s ${loc.blockX} ${loc.suggestedY} ${loc.blockZ}"
-                                        clipboard.setText(AnnotatedString(cmd))
-                                        vm.showToast("已复制指令：$cmd")
-                                    },
-                                    onLocateOnSeedMap = { loc ->
-                                        mapCenterX = loc.blockX.toFloat()
-                                        mapCenterZ = loc.blockZ.toFloat()
-                                        pixelsPerBlock = pixelsPerBlock.coerceAtLeast(0.16f)
-                                        selectedPin = loc
-                                        showListView = false
-                                    },
-                                    onJumpWorldMap = { vm.jumpToStructureOnMap(it) },
-                                    onTeleportPlayer = { loc ->
-                                        vm.teleportLocalPlayerTo(loc.blockX, loc.suggestedY, loc.blockZ, loc.dimension)
-                                    },
-                                    onOpenInChunkBase = { loc ->
-                                        mapCenterX = loc.blockX.toFloat()
-                                        mapCenterZ = loc.blockZ.toFloat()
-                                        vm.setSeedMapMode(SeedMapMode.CHUNKBASE_WEB)
-                                    },
-                                )
-                            } else {
-                                NativeSeedMapLayerCanvas(
-                                    dim = dim,
-                                    seedText = seedText,
-                                    results = state.seedResults,
-                                    markers = if (hasOpenWorld && dim == state.currentDimension) state.markers else emptyList(),
-                                    centerX = mapCenterX,
-                                    centerZ = mapCenterZ,
-                                    pixelsPerBlock = pixelsPerBlock,
-                                    selectedPin = selectedPin,
-                                    onCanvasSizeChanged = { canvasSize = it },
-                                    onTransform = { nextX, nextZ, nextPpb ->
-                                        mapCenterX = nextX
-                                        mapCenterZ = nextZ
-                                        pixelsPerBlock = nextPpb
-                                    },
-                                    onSelectPin = { selectedPin = it },
-                                )
-
-                                // Top-Start Status Pill (Count + Scanning Spinner)
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-                                    tonalElevation = 4.dp,
-                                    modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .padding(10.dp),
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                                tonalElevation = 4.dp,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        if (state.seedSearching) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(13.dp),
-                                                strokeWidth = 2.dp,
-                                            )
-                                        }
-                                        val verifiedCount = state.seedResults.count { it.biomeStatus == "verified" }
-                                        Text(
-                                            text = if (seedText.isBlank()) {
-                                                "请输入上方种子"
-                                            } else if (hasOpenWorld && verifiedCount > 0) {
-                                                "遗迹 ${state.seedResults.size} · 已验群系 $verifiedCount"
-                                            } else {
-                                                "视野内遗迹 ${state.seedResults.size} 个"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Medium,
+                                    if (state.seedSearching) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(13.dp),
+                                            strokeWidth = 2.dp,
                                         )
                                     }
-                                }
-
-                                // Top-End Map Zoom & Quick Jump Controls
-                                Column(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    horizontalAlignment = Alignment.End,
-                                ) {
-                                    FilledTonalIconButton(
-                                        onClick = { pixelsPerBlock = (pixelsPerBlock * 1.55f).coerceIn(0.015f, 1.5f) },
-                                    ) {
-                                        Icon(Icons.Default.Add, contentDescription = "放大")
-                                    }
-                                    FilledTonalIconButton(
-                                        onClick = { pixelsPerBlock = (pixelsPerBlock * 0.65f).coerceIn(0.015f, 1.5f) },
-                                    ) {
-                                        Icon(Icons.Default.Remove, contentDescription = "缩小")
-                                    }
-                                    FilledTonalIconButton(onClick = { showJumpDialog = true }) {
-                                        Icon(Icons.Default.LocationOn, contentDescription = "跳转坐标")
-                                    }
-                                    FilledTonalIconButton(
-                                        onClick = {
-                                            if (hasOpenWorld) {
-                                                mapCenterX = state.cameraX
-                                                mapCenterZ = state.cameraZ
-                                            } else {
-                                                mapCenterX = 0f
-                                                mapCenterZ = 0f
-                                            }
-                                            selectedPin = null
+                                    val verifiedCount = state.seedResults.count { it.biomeStatus == "verified" }
+                                    val predictedCount = state.seedResults.count { it.biomeStatus == "predicted" }
+                                    Text(
+                                        text = when {
+                                            seedText.isBlank() -> "请输入上方种子"
+                                            hasOpenWorld && verifiedCount > 0 ->
+                                                "遗迹 ${state.seedResults.size} · 实测 $verifiedCount · 推算 $predictedCount"
+                                            else -> "离线遗迹 ${state.seedResults.size} 个（已过滤群系）"
                                         },
-                                    ) {
-                                        Icon(Icons.Default.MyLocation, contentDescription = "回原点/玩家")
-                                    }
-                                }
-
-                                // Selected Structure Floating ChunkBase Tooltip Card
-                                selectedPin?.let { pin ->
-                                    StructurePinPopupCard(
-                                        loc = pin,
-                                        hasOpenWorld = hasOpenWorld,
-                                        onDismiss = { selectedPin = null },
-                                        onCopyTp = {
-                                            val cmd = "/tp @s ${pin.blockX} ${pin.suggestedY} ${pin.blockZ}"
-                                            clipboard.setText(AnnotatedString(cmd))
-                                            vm.showToast("已复制指令：$cmd")
-                                        },
-                                        onJumpWorldMap = { vm.jumpToStructureOnMap(pin) },
-                                        onTeleportPlayer = {
-                                            vm.teleportLocalPlayerTo(pin.blockX, pin.suggestedY, pin.blockZ, pin.dimension)
-                                        },
-                                        onOpenChunkBase = {
-                                            mapCenterX = pin.blockX.toFloat()
-                                            mapCenterZ = pin.blockZ.toFloat()
-                                            vm.setSeedMapMode(SeedMapMode.CHUNKBASE_WEB)
-                                        },
-                                        modifier = Modifier
-                                            .align(Alignment.BottomCenter)
-                                            .padding(10.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Medium,
                                     )
                                 }
                             }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (dim == 0) {
+                                    FilterChip(
+                                        selected = showSlimeOverlay,
+                                        onClick = { showSlimeOverlay = !showSlimeOverlay },
+                                        label = { Text("史莱姆", style = MaterialTheme.typography.labelSmall) },
+                                    )
+                                }
+                                FilterChip(
+                                    selected = showChunkGridOverlay,
+                                    onClick = { showChunkGridOverlay = !showChunkGridOverlay },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.GridOn,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    },
+                                    label = { Text("网格", style = MaterialTheme.typography.labelSmall) },
+                                )
+                            }
                         }
 
-                        // Bottom ChunkBase-Style Horizontal Structure Filter Dock
-                        StructureFilterDock(
-                            structures = dimStructures,
-                            selectedIds = selectedIds,
-                            onToggle = { id ->
-                                selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
-                            },
-                            onSelectPopular = {
-                                selectedIds = dimStructures.filter { it.defaultSelected }.map { it.id }.toSet()
-                            },
-                            onSelectAll = {
-                                selectedIds = dimStructures.map { it.id }.toSet()
-                            },
-                        )
+                        // Top-End Map Zoom & Quick Jump Controls
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalAlignment = Alignment.End,
+                        ) {
+                            FilledTonalIconButton(
+                                onClick = { pixelsPerBlock = (pixelsPerBlock * 1.6f).coerceIn(0.015f, 2.5f) },
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "放大")
+                            }
+                            FilledTonalIconButton(
+                                onClick = { pixelsPerBlock = (pixelsPerBlock * 0.625f).coerceIn(0.015f, 2.5f) },
+                            ) {
+                                Icon(Icons.Default.Remove, contentDescription = "缩小")
+                            }
+                            FilledTonalIconButton(onClick = { showJumpDialog = true }) {
+                                Icon(Icons.Default.LocationOn, contentDescription = "跳转坐标")
+                            }
+                            FilledTonalIconButton(
+                                onClick = {
+                                    if (hasOpenWorld) {
+                                        mapCenterX = state.cameraX
+                                        mapCenterZ = state.cameraZ
+                                    } else {
+                                        mapCenterX = 0f
+                                        mapCenterZ = 0f
+                                    }
+                                    selectedPin = null
+                                },
+                            ) {
+                                Icon(Icons.Default.MyLocation, contentDescription = "回原点/玩家")
+                            }
+                        }
+
+                        // Selected Structure Floating Tooltip Card
+                        selectedPin?.let { pin ->
+                            StructurePinPopupCard(
+                                loc = pin,
+                                sprite = vm.getStructureTexture(pin.structureId),
+                                hasOpenWorld = hasOpenWorld,
+                                onDismiss = { selectedPin = null },
+                                onCopyTp = {
+                                    val cmd = "/tp @s ${pin.blockX} ${pin.suggestedY} ${pin.blockZ}"
+                                    clipboard.setText(AnnotatedString(cmd))
+                                    vm.showToast("已复制指令：$cmd")
+                                },
+                                onJumpWorldMap = { vm.jumpToStructureOnMap(pin) },
+                                onTeleportPlayer = {
+                                    vm.teleportLocalPlayerTo(pin.blockX, pin.suggestedY, pin.blockZ, pin.dimension)
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(10.dp),
+                            )
+                        }
                     }
                 }
 
-                SeedMapMode.CHUNKBASE_WEB -> {
-                    ChunkBaseOnlineWebPane(
-                        url = currentChunkBaseUrl,
-                        platform = state.appPreferences.chunkBasePlatform,
-                        reloadNonce = webReloadNonce,
-                        onSelectPlatform = { nextPlatform ->
-                            vm.updateAppPreferences { it.copy(chunkBasePlatform = nextPlatform) }
-                        },
-                        onSwitchOffline = { vm.setSeedMapMode(SeedMapMode.NATIVE_LAYER) },
-                        onOpenExternal = {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentChunkBaseUrl)))
-                            }.onFailure {
-                                vm.showToast("无法打开外部浏览器")
-                            }
-                        },
-                    )
-                }
+                // Bottom ChunkBase-Style Horizontal Pixel-Icon Structure Filter Dock
+                StructureFilterDock(
+                    structures = dimStructures,
+                    selectedIds = selectedIds,
+                    getSprite = { vm.getStructureTexture(it) },
+                    onToggle = { id ->
+                        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                    },
+                    onSelectPopular = {
+                        selectedIds = dimStructures.filter { it.defaultSelected }.map { it.id }.toSet()
+                    },
+                    onSelectAll = {
+                        selectedIds = dimStructures.map { it.id }.toSet()
+                    },
+                )
             }
         }
     }
@@ -727,10 +763,14 @@ fun SeedFinderScreen(
 
 @Composable
 private fun NativeSeedMapLayerCanvas(
+    vm: EditorViewModel,
     dim: Int,
     seedText: String,
+    biomeTileRevision: Long,
+    showSlime: Boolean,
+    showGrid: Boolean,
     results: List<StructureLocation>,
-    markers: List<com.bedrockeditor.bridge.MapMarker>,
+    markers: List<MapMarker>,
     centerX: Float,
     centerZ: Float,
     pixelsPerBlock: Float,
@@ -743,24 +783,70 @@ private fun NativeSeedMapLayerCanvas(
     val emblemPaint = remember { createStructureEmblemPaint() }
     val labelFillPaint = remember(densityPx) { createStructureLabelFillPaint(densityPx) }
     val labelStrokePaint = remember(densityPx) { createStructureLabelStrokePaint(densityPx) }
-    val axisPaint = remember(densityPx) {
+    val axisFillPaint = remember(densityPx) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.argb(185, 195, 210, 225)
+            color = android.graphics.Color.argb(235, 245, 248, 255)
             textSize = 9.5f * densityPx
             typeface = Typeface.MONOSPACE
+        }
+    }
+    val axisStrokePaint = remember(densityPx) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.argb(200, 12, 16, 22)
+            textSize = 9.5f * densityPx
+            typeface = Typeface.MONOSPACE
+            style = Paint.Style.STROKE
+            strokeWidth = 2.8f * densityPx
         }
     }
 
     var localSize by remember { mutableStateOf(IntSize(1, 1)) }
     val bgColor = when (dim) {
-        1 -> Color(0xFF1F1215)
-        2 -> Color(0xFF161322)
-        else -> Color(0xFF101917)
+        1 -> Color(0xFF281216)
+        2 -> Color(0xFF14111E)
+        else -> Color(0xFF101920)
     }
-    val gridColor = when (dim) {
-        1 -> Color(0xFF42232A)
-        2 -> Color(0xFF33294E)
-        else -> Color(0xFF213630)
+
+    val lod = vm.selectSeedBiomeLod(pixelsPerBlock)
+    val tileBlocks = vm.seedBiomeBlocksPerTile(lod).toFloat()
+    val halfW = localSize.width / 2f
+    val halfH = localSize.height / 2f
+
+    val minWorldX = centerX - halfW / pixelsPerBlock
+    val maxWorldX = centerX + halfW / pixelsPerBlock
+    val minWorldZ = centerZ - halfH / pixelsPerBlock
+    val maxWorldZ = centerZ + halfH / pixelsPerBlock
+
+    val minTileX = floor(minWorldX / tileBlocks).toInt()
+    val maxTileX = floor(maxWorldX / tileBlocks).toInt()
+    val minTileZ = floor(minWorldZ / tileBlocks).toInt()
+    val maxTileZ = floor(maxWorldZ / tileBlocks).toInt()
+
+    // Schedule offline cubiomes biome tiles for the visible Seed Map viewport
+    LaunchedEffect(
+        seedText.trim(),
+        dim,
+        showSlime,
+        showGrid,
+        lod,
+        minTileX,
+        maxTileX,
+        minTileZ,
+        maxTileZ,
+    ) {
+        if (seedText.isNotBlank() && localSize.width > 1 && localSize.height > 1) {
+            vm.ensureSeedBiomeViewportTiles(
+                seed = seedText,
+                dim = dim,
+                showSlime = showSlime,
+                showGrid = showGrid,
+                lod = lod,
+                minTx = minTileX,
+                maxTx = maxTileX,
+                minTz = minTileZ,
+                maxTz = maxTileZ,
+            )
+        }
     }
 
     // Keep latest values for gesture handlers without resetting pointerInput
@@ -783,7 +869,7 @@ private fun NativeSeedMapLayerCanvas(
             }
             .pointerInput(Unit) {
                 detectTransformGestures { _, pan, zoom, _ ->
-                    val nextPpb = (latestPpb.floatValue * zoom).coerceIn(0.015f, 1.5f)
+                    val nextPpb = (latestPpb.floatValue * zoom).coerceIn(0.015f, 2.5f)
                     val nextX = latestCenterX.floatValue - pan.x / nextPpb
                     val nextZ = latestCenterZ.floatValue - pan.y / nextPpb
                     onTransform(nextX, nextZ, nextPpb)
@@ -791,18 +877,18 @@ private fun NativeSeedMapLayerCanvas(
             }
             .pointerInput(densityPx) {
                 detectTapGestures { offset ->
-                    val halfW = localSize.width / 2f
-                    val halfH = localSize.height / 2f
+                    val hw = localSize.width / 2f
+                    val hh = localSize.height / 2f
                     val cx = latestCenterX.floatValue
                     val cz = latestCenterZ.floatValue
                     val ppb = latestPpb.floatValue
-                    val hitRadiusPx = 28f * densityPx
+                    val hitRadiusPx = 30f * densityPx
 
                     var closest: StructureLocation? = null
                     var bestDist = hitRadiusPx
                     for (loc in latestResults.value) {
-                        val sx = (loc.blockX - cx) * ppb + halfW
-                        val sy = (loc.blockZ - cz) * ppb + halfH
+                        val sx = (loc.blockX - cx) * ppb + hw
+                        val sy = (loc.blockZ - cz) * ppb + hh
                         val d = hypot(offset.x - sx, offset.y - sy)
                         if (d < bestDist) {
                             bestDist = d
@@ -813,83 +899,126 @@ private fun NativeSeedMapLayerCanvas(
                 }
             },
     ) {
-        val halfW = size.width / 2f
-        val halfH = size.height / 2f
+        @Suppress("UNUSED_VARIABLE")
+        val revTrigger = biomeTileRevision
 
-        val minWorldX = centerX - halfW / pixelsPerBlock
-        val maxWorldX = centerX + halfW / pixelsPerBlock
-        val minWorldZ = centerZ - halfH / pixelsPerBlock
-        val maxWorldZ = centerZ + halfH / pixelsPerBlock
+        val drawHalfW = size.width / 2f
+        val drawHalfH = size.height / 2f
 
-        // Choose ChunkBase-like coordinate grid step (target ~95dp spacing)
-        val targetWorldStep = (95f * densityPx) / pixelsPerBlock
-        val gridStep = listOf(64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384)
-            .firstOrNull { it >= targetWorldStep } ?: 16384
-
-        // Draw vertical & horizontal coordinate grid lines
-        val startGx = (floor(minWorldX / gridStep).toInt()) * gridStep
-        val endGx = (ceil(maxWorldX / gridStep).toInt()) * gridStep
-        val startGz = (floor(minWorldZ / gridStep).toInt()) * gridStep
-        val endGz = (ceil(maxWorldZ / gridStep).toInt()) * gridStep
-
-        val native = drawContext.canvas.nativeCanvas
-        var gx = startGx
-        while (gx <= endGx) {
-            val sx = (gx - centerX) * pixelsPerBlock + halfW
-            val isAxis = gx == 0
-            drawLine(
-                color = if (isAxis) Color(0xFF4ADE80).copy(alpha = 0.45f) else gridColor,
-                start = Offset(sx, 0f),
-                end = Offset(sx, size.height),
-                strokeWidth = if (isAxis) 1.8f * densityPx else 1f,
-            )
-            if (sx in 36f * densityPx..(size.width - 28f * densityPx)) {
-                axisPaint.textAlign = Paint.Align.CENTER
-                native.drawText("$gx", sx, size.height - 8f * densityPx, axisPaint)
+        // 1. Offline cubiomes biome map tiles
+        if (seedText.isNotBlank()) {
+            val tileScreenSize = (tileBlocks * pixelsPerBlock).roundToInt().coerceAtLeast(1)
+            for (tz in minTileZ..maxTileZ) {
+                for (tx in minTileX..maxTileX) {
+                    val screenX = ((tx * tileBlocks - centerX) * pixelsPerBlock + drawHalfW).roundToInt()
+                    val screenY = ((tz * tileBlocks - centerZ) * pixelsPerBlock + drawHalfH).roundToInt()
+                    val resolved = vm.getCachedSeedBiomeTileOrFallback(
+                        seed = seedText,
+                        dim = dim,
+                        showSlime = showSlime,
+                        showGrid = showGrid,
+                        tileX = tx,
+                        tileZ = tz,
+                        lod = lod,
+                    )
+                    if (resolved != null) {
+                        drawImage(
+                            image = resolved.image,
+                            srcOffset = resolved.srcOffset,
+                            srcSize = resolved.srcSize,
+                            dstOffset = IntOffset(screenX, screenY),
+                            dstSize = IntSize(tileScreenSize + 1, tileScreenSize + 1),
+                            filterQuality = FilterQuality.None,
+                        )
+                    } else {
+                        drawRect(
+                            color = if (((tx + tz) and 1) == 0) bgColor else bgColor.copy(alpha = 0.85f),
+                            topLeft = Offset(screenX.toFloat(), screenY.toFloat()),
+                            size = androidx.compose.ui.geometry.Size(tileScreenSize.toFloat(), tileScreenSize.toFloat()),
+                        )
+                    }
+                }
             }
-            gx += gridStep
         }
 
-        var gz = startGz
-        while (gz <= endGz) {
-            val sy = (gz - centerZ) * pixelsPerBlock + halfH
-            val isAxis = gz == 0
-            drawLine(
-                color = if (isAxis) Color(0xFF4ADE80).copy(alpha = 0.45f) else gridColor,
-                start = Offset(0f, sy),
-                end = Offset(size.width, sy),
-                strokeWidth = if (isAxis) 1.8f * densityPx else 1f,
-            )
-            if (sy in 36f * densityPx..(size.height - 26f * densityPx)) {
-                axisPaint.textAlign = Paint.Align.LEFT
-                native.drawText("$gz", 6f * densityPx, sy - 4f * densityPx, axisPaint)
+        // 2. Crisp coordinate reference grid & axis numbers
+        if (showGrid) {
+            val targetWorldStep = (100f * densityPx) / pixelsPerBlock
+            val gridStep = listOf(64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384)
+                .firstOrNull { it >= targetWorldStep } ?: 16384
+
+            val startGx = (floor(minWorldX / gridStep).toInt()) * gridStep
+            val endGx = (ceil(maxWorldX / gridStep).toInt()) * gridStep
+            val startGz = (floor(minWorldZ / gridStep).toInt()) * gridStep
+            val endGz = (ceil(maxWorldZ / gridStep).toInt()) * gridStep
+
+            val native = drawContext.canvas.nativeCanvas
+            var gx = startGx
+            while (gx <= endGx) {
+                val sx = (gx - centerX) * pixelsPerBlock + drawHalfW
+                val isAxis = gx == 0
+                drawLine(
+                    color = if (isAxis) Color(0xFFFFFFFF).copy(alpha = 0.65f) else Color.Black.copy(alpha = 0.24f),
+                    start = Offset(sx, 0f),
+                    end = Offset(sx, size.height),
+                    strokeWidth = if (isAxis) 1.6f * densityPx else 1f,
+                )
+                if (sx in 36f * densityPx..(size.width - 28f * densityPx)) {
+                    axisFillPaint.textAlign = Paint.Align.CENTER
+                    axisStrokePaint.textAlign = Paint.Align.CENTER
+                    val ly = size.height - 8f * densityPx
+                    native.drawText("$gx", sx, ly, axisStrokePaint)
+                    native.drawText("$gx", sx, ly, axisFillPaint)
+                }
+                gx += gridStep
             }
-            gz += gridStep
+
+            var gz = startGz
+            while (gz <= endGz) {
+                val sy = (gz - centerZ) * pixelsPerBlock + drawHalfH
+                val isAxis = gz == 0
+                drawLine(
+                    color = if (isAxis) Color(0xFFFFFFFF).copy(alpha = 0.65f) else Color.Black.copy(alpha = 0.24f),
+                    start = Offset(0f, sy),
+                    end = Offset(size.width, sy),
+                    strokeWidth = if (isAxis) 1.6f * densityPx else 1f,
+                )
+                if (sy in 36f * densityPx..(size.height - 26f * densityPx)) {
+                    axisFillPaint.textAlign = Paint.Align.LEFT
+                    axisStrokePaint.textAlign = Paint.Align.LEFT
+                    val ly = sy - 4f * densityPx
+                    native.drawText("$gz", 6f * densityPx, ly, axisStrokePaint)
+                    native.drawText("$gz", 6f * densityPx, ly, axisFillPaint)
+                }
+                gz += gridStep
+            }
         }
 
-        // Draw Player / Spawn reference markers if an active world is open
+        // 3. Draw Player / Spawn reference markers if an active world is open
         for (m in markers) {
             if (m.kind != "player" && m.kind != "spawn") continue
-            val sx = (m.x - centerX) * pixelsPerBlock + halfW
-            val sy = (m.z - centerZ) * pixelsPerBlock + halfH
+            val sx = (m.x - centerX) * pixelsPerBlock + drawHalfW
+            val sy = (m.z - centerZ) * pixelsPerBlock + drawHalfH
             if (sx < -24f || sx > size.width + 24f || sy < -24f || sy > size.height + 24f) continue
             val col = if (m.kind == "player") Color(0xFF38BDF8) else Color(0xFF34D399)
-            drawCircle(color = Color.Black.copy(alpha = 0.7f), radius = 8.5f * densityPx, center = Offset(sx, sy))
-            drawCircle(color = col, radius = 6.5f * densityPx, center = Offset(sx, sy))
+            drawCircle(color = Color.White, radius = 9.5f * densityPx, center = Offset(sx, sy))
+            drawCircle(color = Color.Black.copy(alpha = 0.75f), radius = 8.0f * densityPx, center = Offset(sx, sy))
+            drawCircle(color = col, radius = 6.2f * densityPx, center = Offset(sx, sy))
         }
 
-        // Draw ChunkBase-style structure medallions (non-selected first, selected on top)
+        // 4. Draw ChunkBase-style pixel structure pins (non-selected first, selected on top)
         if (seedText.isNotBlank()) {
             val showAllLabels = pixelsPerBlock >= 0.14f
             for (loc in results) {
                 if (loc.dimension != dim || loc == selectedPin) continue
-                val sx = (loc.blockX - centerX) * pixelsPerBlock + halfW
-                val sy = (loc.blockZ - centerZ) * pixelsPerBlock + halfH
-                if (sx < -36f * densityPx || sx > size.width + 36f * densityPx ||
-                    sy < -36f * densityPx || sy > size.height + 36f * densityPx
+                val sx = (loc.blockX - centerX) * pixelsPerBlock + drawHalfW
+                val sy = (loc.blockZ - centerZ) * pixelsPerBlock + drawHalfH
+                if (sx < -38f * densityPx || sx > size.width + 38f * densityPx ||
+                    sy < -38f * densityPx || sy > size.height + 38f * densityPx
                 ) continue
                 drawChunkBaseStructurePin(
                     loc = loc,
+                    sprite = vm.getStructureTexture(loc.structureId),
                     sx = sx,
                     sy = sy,
                     densityPx = densityPx,
@@ -901,10 +1030,11 @@ private fun NativeSeedMapLayerCanvas(
                 )
             }
             selectedPin?.takeIf { it.dimension == dim }?.let { sel ->
-                val sx = (sel.blockX - centerX) * pixelsPerBlock + halfW
-                val sy = (sel.blockZ - centerZ) * pixelsPerBlock + halfH
+                val sx = (sel.blockX - centerX) * pixelsPerBlock + drawHalfW
+                val sy = (sel.blockZ - centerZ) * pixelsPerBlock + drawHalfH
                 drawChunkBaseStructurePin(
                     loc = sel,
+                    sprite = vm.getStructureTexture(sel.structureId),
                     sx = sx,
                     sy = sy,
                     densityPx = densityPx,
@@ -917,12 +1047,18 @@ private fun NativeSeedMapLayerCanvas(
             }
         }
 
-        // Subtle center reticle
+        // 5. Center reticle
         drawCircle(
-            color = Color.White.copy(alpha = 0.45f),
-            radius = 5f * densityPx,
-            center = Offset(halfW, halfH),
-            style = Stroke(width = 1.4f * densityPx),
+            color = Color.Black.copy(alpha = 0.55f),
+            radius = 5.5f * densityPx,
+            center = Offset(drawHalfW, drawHalfH),
+            style = Stroke(width = 2.4f * densityPx),
+        )
+        drawCircle(
+            color = Color.White.copy(alpha = 0.85f),
+            radius = 5.5f * densityPx,
+            center = Offset(drawHalfW, drawHalfH),
+            style = Stroke(width = 1.2f * densityPx),
         )
     }
 }
@@ -931,6 +1067,7 @@ private fun NativeSeedMapLayerCanvas(
 private fun StructureFilterDock(
     structures: List<StructureTypeInfo>,
     selectedIds: Set<String>,
+    getSprite: (String) -> ItemTextureSprite?,
     onToggle: (String) -> Unit,
     onSelectPopular: () -> Unit,
     onSelectAll: () -> Unit,
@@ -965,20 +1102,13 @@ private fun StructureFilterDock(
                         selected = active,
                         onClick = { onToggle(st.id) },
                         leadingIcon = {
-                            Box(
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(st.colorHex).copy(alpha = if (active) 1f else 0.4f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = structureEmblem(st.id),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
+                            StructurePixelIcon(
+                                structureId = st.id,
+                                sprite = getSprite(st.id),
+                                colorHex = st.colorHex,
+                                size = 22.dp,
+                                active = active,
+                            )
                         },
                         label = { Text(st.zhName, maxLines = 1) },
                     )
@@ -991,15 +1121,17 @@ private fun StructureFilterDock(
 @Composable
 internal fun StructurePinPopupCard(
     loc: StructureLocation,
+    sprite: ItemTextureSprite?,
     hasOpenWorld: Boolean,
     onDismiss: () -> Unit,
     onCopyTp: () -> Unit,
     onJumpWorldMap: (() -> Unit)? = null,
     onTeleportPlayer: () -> Unit,
-    onOpenChunkBase: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val isVerified = loc.biomeStatus == "verified"
+    val isPredicted = loc.biomeStatus == "predicted"
+
     ElevatedCard(
         shape = RoundedCornerShape(18.dp),
         modifier = modifier.fillMaxWidth(),
@@ -1015,23 +1147,16 @@ internal fun StructurePinPopupCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(Color(loc.colorHex)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            structureEmblem(loc.structureId),
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
+                    StructurePixelIcon(
+                        structureId = loc.structureId,
+                        sprite = sprite,
+                        colorHex = loc.colorHex,
+                        size = 36.dp,
+                        active = true,
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1044,36 +1169,64 @@ internal fun StructurePinPopupCard(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (isVerified) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = Color(0xFF15803D).copy(alpha = 0.2f),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            when {
+                                isVerified -> {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = Color(0xFF15803D).copy(alpha = 0.2f),
                                     ) {
-                                        Icon(
-                                            Icons.Default.Verified,
-                                            contentDescription = null,
-                                            tint = Color(0xFF22C55E),
-                                            modifier = Modifier.size(11.dp),
-                                        )
-                                        Text(
-                                            loc.biomeName ?: "已验群系",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color(0xFF22C55E),
-                                            maxLines = 1,
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Verified,
+                                                contentDescription = null,
+                                                tint = Color(0xFF22C55E),
+                                                modifier = Modifier.size(11.dp),
+                                            )
+                                            Text(
+                                                "实测 · ${loc.biomeName ?: "已验群系"}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color(0xFF22C55E),
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
                                 }
-                            } else {
-                                Text(
-                                    "理论候选",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                isPredicted -> {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Default.AutoAwesome,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.size(11.dp),
+                                            )
+                                            Text(
+                                                "推算 · ${loc.biomeName ?: "符合群系"}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                                else -> {
+                                    Text(
+                                        "理论候选",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                         Text(
@@ -1126,158 +1279,6 @@ internal fun StructurePinPopupCard(
                         }
                     }
                 }
-                item {
-                    OutlinedButton(
-                        onClick = onOpenChunkBase,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("ChunkBase", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun ChunkBaseOnlineWebPane(
-    url: String,
-    platform: String,
-    reloadNonce: Int,
-    onSelectPlatform: (String) -> Unit,
-    onSwitchOffline: () -> Unit,
-    onOpenExternal: () -> Unit,
-) {
-    var progress by remember { mutableIntStateOf(0) }
-    var loadError by remember { mutableStateOf<String?>(null) }
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var lastLoadedUrl by remember { mutableStateOf("") }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            webViewRef?.stopLoading()
-            webViewRef?.destroy()
-            webViewRef = null
-        }
-    }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Compact Bedrock Platform Version Selector for ChunkBase
-        LazyRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            items(AppPreferences.CHUNKBASE_BEDROCK_PLATFORMS, key = { it.first }) { (key, label) ->
-                FilterChip(
-                    selected = platform == key,
-                    onClick = { onSelectPlatform(key) },
-                    label = { Text(label.substringBefore("（").trim(), style = MaterialTheme.typography.labelSmall) },
-                )
-            }
-        }
-
-        if (progress in 1..99) {
-            LinearProgressIndicator(
-                progress = { progress / 100f },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
-        if (loadError != null) {
-            Surface(
-                color = MaterialTheme.colorScheme.errorContainer,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "ChunkBase 页面加载受限：$loadError",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = onOpenExternal) { Text("浏览器打开") }
-                    TextButton(onClick = onSwitchOffline) { Text("切离线图层") }
-                }
-            }
-        }
-
-        Box(modifier = Modifier.fillMaxSize()) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.databaseEnabled = true
-                        settings.useWideViewPort = true
-                        settings.loadWithOverviewMode = true
-                        settings.setSupportZoom(true)
-                        settings.builtInZoomControls = true
-                        settings.displayZoomControls = false
-                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                progress = newProgress
-                            }
-                        }
-                        webViewClient = object : WebViewClient() {
-                            override fun onPageFinished(view: WebView?, finishedUrl: String?) {
-                                progress = 100
-                            }
-
-                            override fun onReceivedError(
-                                view: WebView?,
-                                request: WebResourceRequest?,
-                                error: WebResourceError?,
-                            ) {
-                                if (request?.isForMainFrame == true) {
-                                    loadError = error?.description?.toString() ?: "网络连接失败"
-                                }
-                            }
-                        }
-                        lastLoadedUrl = url
-                        loadUrl(url)
-                        webViewRef = this
-                    }
-                },
-                update = { wv ->
-                    if (lastLoadedUrl != url) {
-                        loadError = null
-                        lastLoadedUrl = url
-                        val hashPart = url.substringAfter("#", "")
-                        if (wv.url?.startsWith("https://www.chunkbase.com/apps/seed-map") == true && hashPart.isNotEmpty()) {
-                            // Update SPA hash cleanly and trigger hashchange so ChunkBase re-renders seed/coords
-                            val escaped = hashPart.replace("'", "\\'")
-                            wv.evaluateJavascript(
-                                "window.location.hash='#$escaped'; window.dispatchEvent(new HashChangeEvent('hashchange'));",
-                                null,
-                            )
-                        } else {
-                            wv.loadUrl(url)
-                        }
-                    }
-                },
-            )
-
-            LaunchedEffect(reloadNonce) {
-                if (reloadNonce > 0) {
-                    loadError = null
-                    webViewRef?.loadUrl(url)
-                }
             }
         }
     }
@@ -1288,11 +1289,11 @@ private fun SeedResultsListView(
     results: List<StructureLocation>,
     hasOpenWorld: Boolean,
     searching: Boolean,
+    getSprite: (String) -> ItemTextureSprite?,
     onCopyTp: (StructureLocation) -> Unit,
     onLocateOnSeedMap: (StructureLocation) -> Unit,
     onJumpWorldMap: (StructureLocation) -> Unit,
     onTeleportPlayer: (StructureLocation) -> Unit,
-    onOpenInChunkBase: (StructureLocation) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1333,6 +1334,7 @@ private fun SeedResultsListView(
                 key = { "${it.structureId}_${it.chunkX}_${it.chunkZ}" },
             ) { loc ->
                 val isVerified = loc.biomeStatus == "verified"
+                val isPredicted = loc.biomeStatus == "predicted"
                 ElevatedCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -1348,20 +1350,13 @@ private fun SeedResultsListView(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.weight(1f),
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(26.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(loc.colorHex)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        structureEmblem(loc.structureId),
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        style = MaterialTheme.typography.labelSmall,
-                                    )
-                                }
+                                StructurePixelIcon(
+                                    structureId = loc.structureId,
+                                    sprite = getSprite(loc.structureId),
+                                    colorHex = loc.colorHex,
+                                    size = 30.dp,
+                                    active = true,
+                                )
                                 Text(
                                     loc.zhName,
                                     style = MaterialTheme.typography.titleSmall,
@@ -1375,9 +1370,21 @@ private fun SeedResultsListView(
                                         color = Color(0xFF15803D).copy(alpha = 0.18f),
                                     ) {
                                         Text(
-                                            "✓ ${loc.biomeName ?: "已验群系"}",
+                                            "✓ ${loc.biomeName ?: "实测群系"}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = Color(0xFF22C55E),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                } else if (isPredicted && !loc.biomeName.isNullOrBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                    ) {
+                                        Text(
+                                            loc.biomeName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                         )
                                     }
@@ -1412,7 +1419,7 @@ private fun SeedResultsListView(
                                     onClick = { onLocateOnSeedMap(loc) },
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 ) {
-                                    Text("图层居中", style = MaterialTheme.typography.labelSmall)
+                                    Text("地图居中", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                             if (hasOpenWorld) {
@@ -1431,14 +1438,6 @@ private fun SeedResultsListView(
                                     ) {
                                         Text("传送", style = MaterialTheme.typography.labelSmall)
                                     }
-                                }
-                            }
-                            item {
-                                OutlinedButton(
-                                    onClick = { onOpenInChunkBase(loc) },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                ) {
-                                    Text("ChunkBase", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }

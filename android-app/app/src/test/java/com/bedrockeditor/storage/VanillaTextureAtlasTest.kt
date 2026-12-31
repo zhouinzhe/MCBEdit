@@ -75,5 +75,41 @@ class VanillaTextureAtlasTest {
 
         assertTrue("Expected >= 1450 catalog entries, got $catalogCount", catalogCount >= 1450)
         assertTrue("Missing vanilla textures for catalog items: $missing", missing.isEmpty())
+
+        // Verify all 22 bundled ChunkBase-style pixel structure icons (`struct:<id>`)
+        val expectedStructures = listOf(
+            "village",
+            "stronghold",
+            "ancient_city",
+            "trial_chamber",
+            "mansion",
+            "ocean_monument",
+            "pillager_outpost",
+            "desert_temple",
+            "jungle_temple",
+            "swamp_hut",
+            "igloo",
+            "trail_ruins",
+            "shipwreck",
+            "ocean_ruins",
+            "buried_treasure",
+            "mineshaft",
+            "ruined_portal",
+            "nether_fortress",
+            "bastion",
+            "nether_fossil",
+            "ruined_portal_nether",
+            "end_city",
+        )
+        val missingStructures = mutableListOf<String>()
+        for (sid in expectedStructures) {
+            val idx = meta.items["struct:$sid"]
+            if (idx == null) {
+                missingStructures.add(sid)
+            } else {
+                assertTrue("Structure icon tile index $idx out of range for $sid", idx in 0 until meta.uniqueTiles)
+            }
+        }
+        assertTrue("Missing structure icons in atlas: $missingStructures", missingStructures.isEmpty())
     }
 }

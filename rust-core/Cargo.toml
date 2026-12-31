@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "mcbe-cubiomes",
     "mcbe-leveldb",
     "mcbe-nbt",
     "mcbe-world",

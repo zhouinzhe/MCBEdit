@@ -108,8 +108,10 @@ data class AppUiState(
     val showSlimeChunks: Boolean = false,
     val showChunkGrid: Boolean = true,
     val showMarkers: Boolean = true,
-    val showSeedPinsOnMap: Boolean = false,
+    val showSeedBiomes: Boolean = true,
+    val showSeedPinsOnMap: Boolean = true,
     val tileRevision: Long = 0L,
+    val seedBiomeTileRevision: Long = 0L,
 
     // Map camera (world block coordinates at center of viewport)
     val cameraX: Float = 0f,
@@ -152,6 +154,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             textureStatus = textureRepo.status.value,
             showChunkGrid = settingsRepo.settings.value.defaultShowChunkGrid,
             showMarkers = settingsRepo.settings.value.defaultShowMarkers,
+            showSeedBiomes = settingsRepo.settings.value.defaultShowSeedBiomes,
             showSeedPinsOnMap = settingsRepo.settings.value.defaultShowSeedLayer,
             seedMapMode = settingsRepo.settings.value.defaultSeedMapMode,
             seedQueryRadius = settingsRepo.settings.value.defaultSeedScanRadius,
@@ -159,10 +162,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     )
     val state: StateFlow<AppUiState> = _state.asStateFlow()
 
-    // Bounded tile LRU cache (sized from global settings, default 512 tiles ~32 MB)
+    // Bounded tile LRU caches (sized from global settings, default 512 tiles ~32 MB)
     private val tileBitmapCache = LruCache<String, ImageBitmap>(settingsRepo.settings.value.tileCacheSize)
+    private val seedBiomeTileCache = LruCache<String, ImageBitmap>(384)
     private val tileRenderDispatcher = Dispatchers.IO.limitedParallelism(3)
     private val activeTileJobs = ConcurrentHashMap<String, Job>()
+    private val activeSeedBiomeJobs = ConcurrentHashMap<String, Job>()
     private var seedSearchJob: Job? = null
 
     init {
@@ -184,6 +189,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun getItemTexture(itemId: String): ItemTextureSprite? = textureRepo.getItemSprite(itemId)
+
+    fun getStructureTexture(structureId: String): ItemTextureSprite? = textureRepo.getStructureSprite(structureId)
 
     fun pullGameTexturesFromDevice() {
         runBusy("正在从本机 Minecraft 安装包提取自定义覆盖贴图...") {
@@ -257,7 +264,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun clearRuntimeMapCache() {
         clearTileCacheAndJobs()
-        _state.update { it.copy(tileRevision = it.tileRevision + 1, toastMessage = "已清空地图瓦片缓存") }
+        clearSeedBiomeTileCacheAndJobs()
+        _state.update {
+            it.copy(
+                tileRevision = it.tileRevision + 1,
+                seedBiomeTileRevision = it.seedBiomeTileRevision + 1,
+                toastMessage = "已清空地图与群系瓦片缓存",
+            )
+        }
     }
 
     fun buildChunkBaseUrl(
@@ -508,6 +522,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 currentDimension = initDim,
                 showChunkGrid = prefs.defaultShowChunkGrid,
                 showMarkers = prefs.defaultShowMarkers,
+                showSeedBiomes = prefs.defaultShowSeedBiomes,
                 showSeedPinsOnMap = prefs.defaultShowSeedLayer,
                 cameraX = camX,
                 cameraZ = camZ,
@@ -561,6 +576,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         activeTileJobs.values.forEach { it.cancel() }
         activeTileJobs.clear()
         tileBitmapCache.evictAll()
+    }
+
+    private fun clearSeedBiomeTileCacheAndJobs() {
+        activeSeedBiomeJobs.values.forEach { it.cancel() }
+        activeSeedBiomeJobs.clear()
+        seedBiomeTileCache.evictAll()
     }
 
     fun navigateTo(screen: AppScreen) {
@@ -808,6 +829,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(showMarkers = enabled) }
     }
 
+    fun toggleSeedBiomes(enabled: Boolean) {
+        clearTileCacheAndJobs()
+        _state.update { it.copy(showSeedBiomes = enabled, tileRevision = it.tileRevision + 1) }
+    }
+
     fun updateCamera(x: Float, z: Float, ppb: Float) {
         _state.update {
             it.copy(
@@ -887,7 +913,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun tileKey(s: AppUiState, lod: Int, tileX: Int, tileZ: Int): String =
-        "${s.sessionHandle}_${s.currentDimension}_${s.renderLayer.id}_${s.showSlimeChunks}_${s.showChunkGrid}_${lod}_${tileX}_${tileZ}"
+        "${s.sessionHandle}_${s.currentDimension}_${s.renderLayer.id}_${s.showSlimeChunks}_${s.showChunkGrid}_${s.showSeedBiomes}_${lod}_${tileX}_${tileZ}"
 
     /**
      * Pure side-effect-free lookup for Compose Canvas drawScope.
@@ -968,6 +994,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val layerId = s.renderLayer.id
         val slime = s.showSlimeChunks
         val grid = s.showChunkGrid
+        val seedBiomes = s.showSeedBiomes
 
         for ((tx, tz, _) in missing) {
             val key = tileKey(s, lod, tx, tz)
@@ -983,6 +1010,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         layer = layerId,
                         showSlime = slime,
                         showGrid = grid,
+                        showSeedBiomes = seedBiomes,
                     )
                     if (pixels.size == 128 * 128) {
                         val bmp = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
@@ -999,6 +1027,149 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
             activeTileJobs[key] = job
+        }
+    }
+
+    /**
+     * Dyadic LOD 0..6 selector for the standalone offline Seed Map biome canvas.
+     * Targets ~128-256 screen pixels per tile across close-up to continent-scale zoom levels.
+     */
+    fun selectSeedBiomeLod(pixelsPerBlock: Float): Int = when {
+        pixelsPerBlock >= 1.0f -> 0
+        pixelsPerBlock >= 0.5f -> 1
+        pixelsPerBlock >= 0.25f -> 2
+        pixelsPerBlock >= 0.125f -> 3
+        pixelsPerBlock >= 0.0625f -> 4
+        pixelsPerBlock >= 0.03125f -> 5
+        else -> 6
+    }
+
+    fun seedBiomeBlocksPerTile(lod: Int): Int = 128 shl lod.coerceIn(0, 6)
+
+    private fun seedBiomeTileKey(
+        seed: String,
+        dim: Int,
+        showSlime: Boolean,
+        showGrid: Boolean,
+        lod: Int,
+        tileX: Int,
+        tileZ: Int,
+    ): String {
+        val effSlime = showSlime && lod <= 2 && dim == 0
+        val effGrid = showGrid && lod <= 1
+        return "${seed}_${dim}_${effSlime}_${effGrid}_${lod}_${tileX}_${tileZ}"
+    }
+
+    fun getCachedSeedBiomeTileOrFallback(
+        seed: String,
+        dim: Int,
+        showSlime: Boolean,
+        showGrid: Boolean,
+        tileX: Int,
+        tileZ: Int,
+        lod: Int,
+    ): ResolvedTileBitmap? {
+        val clean = seed.trim()
+        if (clean.isEmpty()) return null
+        seedBiomeTileCache.get(seedBiomeTileKey(clean, dim, showSlime, showGrid, lod, tileX, tileZ))?.let { exact ->
+            return ResolvedTileBitmap(exact, IntOffset.Zero, IntSize(128, 128), isExact = true)
+        }
+        var parentLod = lod + 1
+        var shift = 1
+        while (parentLod <= 6 && shift <= 4) {
+            val px = Math.floorDiv(tileX, 1 shl shift)
+            val pz = Math.floorDiv(tileZ, 1 shl shift)
+            val parentBmp = seedBiomeTileCache.get(seedBiomeTileKey(clean, dim, showSlime, showGrid, parentLod, px, pz))
+            if (parentBmp != null) {
+                val subCount = 1 shl shift
+                val subSize = (128 / subCount).coerceAtLeast(1)
+                val subX = Math.floorMod(tileX, subCount) * subSize
+                val subZ = Math.floorMod(tileZ, subCount) * subSize
+                return ResolvedTileBitmap(
+                    image = parentBmp,
+                    srcOffset = IntOffset(subX, subZ),
+                    srcSize = IntSize(subSize, subSize),
+                    isExact = false,
+                )
+            }
+            parentLod++
+            shift++
+        }
+        return null
+    }
+
+    fun ensureSeedBiomeViewportTiles(
+        seed: String,
+        dim: Int,
+        showSlime: Boolean,
+        showGrid: Boolean,
+        lod: Int,
+        minTx: Int,
+        maxTx: Int,
+        minTz: Int,
+        maxTz: Int,
+    ) {
+        val clean = seed.trim()
+        if (clean.isEmpty()) return
+        // Safety cap against degenerate huge viewports
+        if ((maxTx - minTx + 1).toLong() * (maxTz - minTz + 1).toLong() > 256L) return
+
+        val visibleKeys = HashSet<String>()
+        val missing = mutableListOf<Triple<Int, Int, Int>>()
+        val centerTx = (minTx + maxTx) / 2
+        val centerTz = (minTz + maxTz) / 2
+
+        for (tz in minTz..maxTz) {
+            for (tx in minTx..maxTx) {
+                val key = seedBiomeTileKey(clean, dim, showSlime, showGrid, lod, tx, tz)
+                visibleKeys.add(key)
+                if (seedBiomeTileCache.get(key) == null && !activeSeedBiomeJobs.containsKey(key)) {
+                    val dist2 = (tx - centerTx) * (tx - centerTx) + (tz - centerTz) * (tz - centerTz)
+                    missing.add(Triple(tx, tz, dist2))
+                }
+            }
+        }
+
+        val it = activeSeedBiomeJobs.entries.iterator()
+        while (it.hasNext()) {
+            val (k, job) = it.next()
+            if (k !in visibleKeys) {
+                job.cancel()
+                it.remove()
+            }
+        }
+
+        missing.sortBy { it.third }
+
+        for ((tx, tz, _) in missing) {
+            val key = seedBiomeTileKey(clean, dim, showSlime, showGrid, lod, tx, tz)
+            if (activeSeedBiomeJobs.containsKey(key)) continue
+            val job = viewModelScope.launch(tileRenderDispatcher) {
+                try {
+                    val pixels = NativeWorldBridge.renderSeedBiomeTile(
+                        seed = clean,
+                        dimId = dim,
+                        tileX = tx,
+                        tileZ = tz,
+                        lod = lod,
+                        showSlime = showSlime,
+                        showGrid = showGrid,
+                    )
+                    if (pixels.size == 128 * 128) {
+                        val bmp = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
+                        bmp.setPixels(pixels, 0, 128, 0, 0, 128, 128)
+                        seedBiomeTileCache.put(key, bmp.asImageBitmap())
+                        _state.update { st -> st.copy(seedBiomeTileRevision = st.seedBiomeTileRevision + 1) }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Retry on next viewport pass
+                } finally {
+                    activeSeedBiomeJobs.remove(key)
+                }
+            }
+            activeSeedBiomeJobs[key] = job
         }
     }
 
@@ -1355,6 +1526,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         super.onCleared()
+        clearSeedBiomeTileCacheAndJobs()
         closeWorldInternal()
         rootClient.disconnect()
     }

@@ -1365,7 +1365,18 @@ def build_atlas(
         if alias not in item_to_tile and target in item_to_tile:
             item_to_tile[alias] = item_to_tile[target]
 
-    print(f"[3/4] Rendered {len(catalog) - len(missing)}/{len(catalog)} items ({len(unique_tiles)} unique 32x32 tiles)")
+    # Register 22 ChunkBase-style 32x32 pixel structure icons (`struct:<id>`) inside the same atlas!
+    structure_tiles = build_structure_icons(idx, item_to_tile, unique_tiles)
+    for sid, stile in structure_tiles.items():
+        digest = hashlib.sha256(stile.tobytes()).hexdigest()
+        tile_idx = tile_hash_to_index.get(digest)
+        if tile_idx is None:
+            tile_idx = len(unique_tiles)
+            tile_hash_to_index[digest] = tile_idx
+            unique_tiles.append(stile)
+        item_to_tile[f"struct:{sid}"] = tile_idx
+
+    print(f"[3/4] Rendered {len(catalog) - len(missing)}/{len(catalog)} items + {len(structure_tiles)} structure icons ({len(unique_tiles)} unique 32x32 tiles)")
     print("      Render modes:", json.dumps(mode_counts, ensure_ascii=False))
     if missing:
         print(f"      WARNING: {len(missing)} missing items:")
@@ -1406,37 +1417,252 @@ def build_atlas(
     print(f"      Wrote {atlas_json} ({json_kb:.1f} KB)")
 
     if preview_out is not None:
-        # Build a zoomed 2x curated visual QA sheet of representative items & 3D blocks
-        showcase_ids = [
-            "netherite_sword", "diamond_sword", "copper_sword", "diamond_spear", "mace", "trident", "bow", "shield",
-            "totem_of_undying", "enchanted_golden_apple", "golden_apple", "cooked_beef", "potion", "splash_potion", "tipped_arrow", "compass",
-            "netherite_helmet", "diamond_chestplate", "leather_chestplate", "elytra", "red_harness", "blue_bundle", "red_bed", "red_banner",
-            "book", "minecart", "allay_spawn_egg", "warden_spawn_egg", "creaking_spawn_egg", "copper_golem_spawn_egg", "happy_ghast_spawn_egg", "creeper_spawn_egg",
-            "grass_block", "oak_planks", "oak_log", "oak_leaves", "spruce_leaves", "birch_leaves", "cherry_leaves", "pale_oak_leaves",
-            "crafting_table", "furnace", "blast_furnace", "chest", "ender_chest", "tnt", "diamond_ore", "deepslate_diamond_ore",
-            "oak_slab", "stone_brick_slab", "oak_stairs", "stone_stairs", "oak_fence", "oak_fence_gate", "cobblestone_wall", "oak_trapdoor",
-            "sandstone", "piston", "sticky_piston", "oak_button", "glass", "light_blue_stained_glass", "white_shulker_box", "purple_shulker_box",
-            "torch", "lantern", "soul_lantern", "poppy", "oak_sapling", "short_grass", "rail", "ladder",
-            "command_block", "repeating_command_block", "enchanting_table", "anvil", "end_portal_frame", "beacon", "light_block_15", "debug_stick",
-        ]
-        sc_cols = 8
-        sc_rows = math.ceil(len(showcase_ids) / sc_cols)
-        cell = 72
-        sheet = Image.new("RGBA", (sc_cols * cell + 16, sc_rows * cell + 16), (34, 38, 46, 255))
+        # Build a zoomed 2x curated visual QA sheet of all 22 structure icons inside ChunkBase-style circular pins!
+        struct_ids = list(structure_tiles.keys())
+        sc_cols = 6
+        sc_rows = math.ceil(len(struct_ids) / sc_cols)
+        cell = 84
+        sheet = Image.new("RGBA", (sc_cols * cell + 16, sc_rows * cell + 16), (30, 42, 34, 255))
         draw = ImageDraw.Draw(sheet)
-        for idx_s, sid in enumerate(showcase_ids):
+        for idx_s, sid in enumerate(struct_ids):
             r = idx_s // sc_cols
             c = idx_s % sc_cols
             x0 = 8 + c * cell
             y0 = 8 + r * cell
-            draw.rounded_rectangle([x0 + 2, y0 + 2, x0 + cell - 3, y0 + cell - 3], radius=6, fill=(52, 58, 70, 255))
-            ti = item_to_tile.get(sid)
+            # ChunkBase-style white bordered rounded badge
+            draw.ellipse([x0 + 6, y0 + 8, x0 + cell - 6, y0 + cell - 4], fill=(0, 0, 0, 140))
+            draw.ellipse([x0 + 6, y0 + 6, x0 + cell - 6, y0 + cell - 6], fill=(246, 248, 252, 255), outline=(28, 34, 44, 255), width=2)
+            ti = item_to_tile.get(f"struct:{sid}")
             if ti is not None:
-                icon = unique_tiles[ti].resize((64, 64), Image.Resampling.NEAREST)
-                sheet.paste(icon, (x0 + 4, y0 + 4), icon)
+                icon = unique_tiles[ti].resize((52, 52), Image.Resampling.NEAREST)
+                sheet.paste(icon, (x0 + (cell - 52) // 2, y0 + (cell - 52) // 2), icon)
         preview_out.parent.mkdir(parents=True, exist_ok=True)
         sheet.save(preview_out, format="PNG")
-        print(f"      Wrote visual QA showcase: {preview_out}")
+        print(f"      Wrote structure icons visual QA showcase: {preview_out}")
+
+
+def _draw_px_grid(rows: list[str], palette: dict[str, tuple[int, int, int, int]]) -> Image.Image:
+    im = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    px = im.load()
+    for y, row in enumerate(rows[:16]):
+        for x, ch in enumerate(row[:16]):
+            col = palette.get(ch)
+            if col is not None:
+                px[x, y] = col
+    return im.resize((TILE_SIZE, TILE_SIZE), Image.Resampling.NEAREST)
+
+
+def build_structure_icons(
+    idx: VanillaResourceIndex,
+    item_to_tile: dict[str, int],
+    unique_tiles: list[Image.Image],
+) -> dict[str, Image.Image]:
+    """Builds 22 crisp 32x32 ChunkBase-style pixel structure icons using official Mojang textures + pixel architecture emblems."""
+
+    def from_item(item_key: str) -> Image.Image:
+        ti = item_to_tile.get(item_key)
+        if ti is not None:
+            return unique_tiles[ti].copy()
+        tile, _ = idx.render_item(item_key, "block")
+        return tile if tile is not None else Image.new("RGBA", (TILE_SIZE, TILE_SIZE), (0, 0, 0, 0))
+
+    # Crisp 16x16 pixel-art architectural icons scaled 2x to 32x32
+    village_house = _draw_px_grid(
+        [
+            ".......oo.......",
+            "......oRRoo.....",
+            ".....oRRRRRo....",
+            "....oRrrrrRRo...",
+            "...oRRrrrrRRRo..",
+            "..oRRRrrrrRRRRo.",
+            ".oRRRRrrrrRRRRRo",
+            ".oLLLLLLLLLLLLLo",
+            "..oLWWLLWWLLWLo.",
+            "..oLWWLggGLWWLo.",
+            "..oLWWLggGLWWLo.",
+            "..oLLLLddLLLLLo.",
+            "..oCCCCddCCCCCo.",
+            "..oCccCddCccCCo.",
+            "..oCCCCCCCCCCCo.",
+            "..ooooooooooooo.",
+        ],
+        {
+            "o": (36, 26, 18, 255),
+            "R": (166, 94, 46, 255),
+            "r": (132, 72, 34, 255),
+            "L": (108, 80, 48, 255),
+            "W": (212, 184, 134, 255),
+            "g": (132, 224, 244, 255),
+            "G": (214, 248, 255, 255),
+            "d": (118, 76, 38, 255),
+            "C": (138, 140, 142, 255),
+            "c": (104, 106, 110, 255),
+        },
+    )
+
+    desert_pyramid = _draw_px_grid(
+        [
+            "................",
+            "..oooo....oooo..",
+            "..oSSo....oSSo..",
+            "..oSOo....oSOo..",
+            "..oSSo.oo.oSSo..",
+            "..oSSooSSooSSo..",
+            ".ooSSSoSSoSSSoo.",
+            ".oSSSSoSOoSSSSo.",
+            ".oSOSSoBBoSSOSo.",
+            ".oSSSSoSOoSSSSo.",
+            ".oSSSoSddSoSSSo.",
+            ".oSSSoSddSoSSSo.",
+            ".oSSSoSddSoSSSo.",
+            ".oSSSoSddSoSSSo.",
+            ".oooooooooooooo.",
+            "................",
+        ],
+        {
+            "o": (64, 52, 32, 255),
+            "S": (228, 212, 156, 255),
+            "s": (198, 180, 126, 255),
+            "O": (214, 114, 42, 255),
+            "B": (46, 118, 184, 255),
+            "d": (42, 34, 24, 255),
+        },
+    )
+
+    jungle_temple = _draw_px_grid(
+        [
+            "................",
+            "....oooooooo....",
+            "....oCCMMCCo....",
+            "...ooCMCCMCoo...",
+            "...oMCCMMCCMo...",
+            "..ooCCCCCCCCoo..",
+            "..oMCMCCCCMCMo..",
+            ".ooCCCMCCMCCCo..",
+            ".oMMCCddddCCMo..",
+            ".oCCCCddddCCCo..",
+            ".oCMCCddddCCMo..",
+            ".oCCCCddddCCCo..",
+            ".oMMCCddddCMMo..",
+            ".oCCMMCCCCCMCo..",
+            ".ooooooooooooo..",
+            "................",
+        ],
+        {
+            "o": (34, 42, 30, 255),
+            "C": (128, 132, 124, 255),
+            "M": (78, 136, 56, 255),
+            "d": (28, 30, 26, 255),
+        },
+    )
+
+    igloo_dome = _draw_px_grid(
+        [
+            "................",
+            "................",
+            ".....oooooo.....",
+            "...ooWWWWWWoo...",
+            "..oWWWiWWiWWWo..",
+            ".oWWWWWiiWWWWWo.",
+            ".oWiWWWWWWWWiWo.",
+            ".oWWWWooooWWWWo.",
+            ".oWWWoBBBBooWWo.",
+            ".oWWWoBddBBoWWo.",
+            ".oWWWoBddBBoWWo.",
+            ".oWWWoBddBBoWWo.",
+            ".oWWWoBddBBoWWo.",
+            ".oiiioBBBBBiioo.",
+            ".oooooooooooooo.",
+            "................",
+        ],
+        {
+            "o": (52, 74, 96, 255),
+            "W": (244, 250, 255, 255),
+            "i": (196, 224, 246, 255),
+            "B": (146, 194, 232, 255),
+            "d": (44, 62, 86, 255),
+        },
+    )
+
+    buried_treasure_x = _draw_px_grid(
+        [
+            "................",
+            ".ooo........ooo.",
+            ".oRRo......oRRo.",
+            ".oRRRo....oRRRo.",
+            "..oRRRo..oRRRo..",
+            "...oRRRooRRRo...",
+            "....oRRRRRRo....",
+            ".....oRRRRo.....",
+            ".....oRRRRo.....",
+            "....oRRRRRRo....",
+            "...oRRRooRRRo...",
+            "..oRRRo..oRRRo..",
+            ".oRRRo....oRRRo.",
+            ".oRRo......oRRo.",
+            ".ooo........ooo.",
+            "................",
+        ],
+        {
+            "o": (62, 12, 12, 255),
+            "R": (232, 42, 42, 255),
+        },
+    )
+
+    ruined_portal_icon = _draw_px_grid(
+        [
+            "....ooGGoo......",
+            "...oOOGGOOo.....",
+            "...oOooooOO.....",
+            "...oOoPPoOOo....",
+            "...oOoPPpoOO....",
+            "...oOoPPPoCo....",
+            "...oCoPPPoo.....",
+            "...oOopPPo......",
+            "...oOoPPPoOO....",
+            "...oOoPPpoOO....",
+            "...oOoPPPoOO....",
+            "..oOOoPPPoOOo...",
+            "..oNOOOOOOONo...",
+            ".oNNNNNNNNNNNo..",
+            ".ooooooooooooo..",
+            "................",
+        ],
+        {
+            "o": (22, 14, 30, 255),
+            "O": (48, 34, 72, 255),
+            "C": (118, 42, 214, 255),
+            "P": (182, 74, 255, 255),
+            "p": (224, 152, 255, 255),
+            "G": (246, 206, 62, 255),
+            "N": (146, 48, 48, 255),
+        },
+    )
+
+    return {
+        "village": village_house,
+        "stronghold": from_item("ender_eye"),
+        "ancient_city": from_item("warden_spawn_egg"),
+        "trial_chamber": from_item("trial_spawner"),
+        "mansion": from_item("totem_of_undying"),
+        "ocean_monument": from_item("elder_guardian_spawn_egg"),
+        "pillager_outpost": from_item("pillager_spawn_egg"),
+        "desert_temple": desert_pyramid,
+        "jungle_temple": jungle_temple,
+        "swamp_hut": from_item("witch_spawn_egg"),
+        "igloo": igloo_dome,
+        "trail_ruins": from_item("brush"),
+        "shipwreck": from_item("oak_boat"),
+        "ocean_ruins": from_item("heart_of_the_sea"),
+        "buried_treasure": buried_treasure_x,
+        "mineshaft": from_item("chest_minecart"),
+        "ruined_portal": ruined_portal_icon,
+        "ruined_portal_nether": ruined_portal_icon,
+        "nether_fortress": from_item("blaze_spawn_egg"),
+        "bastion": from_item("piglin_brute_spawn_egg"),
+        "nether_fossil": from_item("bone"),
+        "end_city": from_item("elytra"),
+    }
 
 
 def main() -> None:

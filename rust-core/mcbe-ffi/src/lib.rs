@@ -263,6 +263,7 @@ pub extern "system" fn Java_com_bedrockeditor_bridge_NativeWorldBridge_nativeRen
     layer_name: JString,
     show_slime: jboolean,
     show_grid: jboolean,
+    show_seed_biomes: jboolean,
 ) -> JIntArray<'a> {
     let layer_str = match get_jstring(&mut env, &layer_name) {
         Ok(s) => s,
@@ -273,19 +274,27 @@ pub extern "system" fn Java_com_bedrockeditor_bridge_NativeWorldBridge_nativeRen
     };
     let dim = Dimension::from_i32(dim_id).unwrap_or(Dimension::Overworld);
     let lod_u8 = lod.clamp(0, 2) as u8;
+    let want_seed_biomes = show_seed_biomes != JNI_FALSE;
     let opts = RenderOptions {
         layer: RenderLayer::from_str_name(&layer_str),
         show_slime_chunks: show_slime != JNI_FALSE,
         show_chunk_grid: show_grid != JNI_FALSE,
+        show_seed_biomes: want_seed_biomes,
     };
 
     let pixels_res = get_session(handle).and_then(|arc| {
         let session = arc.session.read().map_err(|_| "session lock poisoned".to_string())?;
+        let biome_gen = if want_seed_biomes {
+            mcbe_world::seed_finder::cached_biome_generator(session.world_seed(), dim)
+        } else {
+            None
+        };
         let mut px = arc
             .renderer
             .render_tile_lod(
                 session.db(),
                 session.chunk_index_for(dim),
+                biome_gen.as_deref(),
                 tile_x,
                 tile_z,
                 lod_u8,
@@ -334,6 +343,58 @@ pub extern "system" fn Java_com_bedrockeditor_bridge_NativeWorldBridge_nativeRen
         },
         Err(e) => {
             throw_runtime(&mut env, &e);
+            JIntArray::default()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_bedrockeditor_bridge_NativeWorldBridge_nativeRenderSeedBiomeTile<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass,
+    seed_str: JString,
+    dim_id: jint,
+    tile_x: jint,
+    tile_z: jint,
+    lod: jint,
+    show_slime: jboolean,
+    show_grid: jboolean,
+) -> JIntArray<'a> {
+    let seed_text = match get_jstring(&mut env, &seed_str) {
+        Ok(s) => s,
+        Err(e) => {
+            throw_runtime(&mut env, &e);
+            return JIntArray::default();
+        }
+    };
+    let dim = Dimension::from_i32(dim_id).unwrap_or(Dimension::Overworld);
+    let lod_u8 = lod.clamp(0, 6) as u8;
+    let world_seed = mcbe_world::seed_finder::parse_bedrock_seed(&seed_text);
+
+    let Some(gen) = mcbe_world::seed_finder::cached_biome_generator(world_seed, dim) else {
+        throw_runtime(&mut env, "failed to initialize offline cubiomes biome generator");
+        return JIntArray::default();
+    };
+    let pixels = mcbe_render::render_seed_biome_tile(
+        &gen,
+        tile_x,
+        tile_z,
+        lod_u8,
+        dim,
+        show_slime != JNI_FALSE,
+        show_grid != JNI_FALSE,
+    );
+    match env.new_int_array(pixels.len() as i32) {
+        Ok(arr) => {
+            let i32_slice: &[i32] =
+                unsafe { std::slice::from_raw_parts(pixels.as_ptr() as *const i32, pixels.len()) };
+            if let Err(e) = env.set_int_array_region(&arr, 0, i32_slice) {
+                throw_runtime(&mut env, &format!("set_int_array_region failed: {e}"));
+            }
+            arr
+        }
+        Err(e) => {
+            throw_runtime(&mut env, &format!("new_int_array failed: {e}"));
             JIntArray::default()
         }
     }

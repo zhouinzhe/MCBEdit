@@ -233,48 +233,93 @@ pub fn block_rgb(name: &str) -> (u8, u8, u8) {
     }
 }
 
-/// Distinct map colors for the Biome view mode.
+/// Distinct ChunkBase-inspired map colors for the Biome view mode & unexplored seed biome underlay.
 pub fn biome_map_rgb(biome_id: i32) -> (u8, u8, u8) {
     match biome_id {
-        0 | 44 | 45 => (38, 86, 186),     // Ocean
-        24 | 46 | 47 => (22, 54, 138),    // Deep Ocean
-        10 | 48 => (124, 164, 218),       // Frozen Ocean
-        42 => (58, 164, 208),             // Warm Ocean
-        1 | 129 => (134, 184, 92),        // Plains
-        2 | 130 => (234, 208, 128),       // Desert
-        3 | 131 => (118, 136, 118),       // Windswept Hills
-        4 | 132 => (62, 128, 52),         // Forest
-        5 | 133 => (48, 102, 76),         // Taiga
-        6 | 134 => (68, 98, 72),          // Swamp
-        7 => (56, 118, 214),              // River
-        8 => (148, 52, 52),               // Nether Wastes
-        9 => (196, 198, 148),             // The End
-        11 => (146, 186, 232),            // Frozen River
-        12 | 140 => (232, 240, 246),      // Snowy Plains / Ice Spikes
-        14 | 15 => (164, 88, 178),        // Mushroom Fields
-        16 => (236, 224, 152),            // Beach
-        21 | 22 | 23 | 168 => (78, 168, 34), // Jungle / Bamboo
-        27 | 28 => (112, 166, 86),        // Birch Forest
-        29 | 157 => (54, 86, 36),         // Dark Forest
-        30 | 31 => (182, 212, 204),       // Snowy Taiga
-        35 | 36 => (182, 168, 86),        // Savanna
-        37 | 38 | 39 => (208, 112, 58),   // Badlands
-        178 => (98, 76, 66),              // Soul Sand Valley
-        179 => (192, 42, 62),             // Crimson Forest
-        180 => (36, 168, 156),            // Warped Forest
-        181 => (94, 92, 104),             // Basalt Deltas
-        182 => (124, 182, 114),           // Meadow
-        183 | 184 => (208, 226, 234),     // Grove / Snowy Slopes
-        185 | 186 => (224, 234, 244),     // Jagged / Frozen Peaks
-        187 => (146, 148, 152),           // Stony Peaks
+        // Oceans & Rivers
+        0 => (32, 82, 178),               // Ocean
+        24 => (18, 46, 126),              // Deep Ocean
+        42 => (52, 176, 212),             // Warm Ocean
+        43 => (34, 132, 178),             // Deep Warm Ocean
+        44 => (44, 134, 198),             // Lukewarm Ocean
+        46 => (26, 92, 158),              // Deep Lukewarm Ocean
+        45 => (38, 92, 168),              // Cold Ocean
+        47 => (22, 60, 132),              // Deep Cold Ocean
+        10 => (124, 168, 224),            // Frozen Ocean
+        48 => (88, 124, 186),             // Deep Frozen Ocean
+        7 => (54, 124, 220),              // River
+        11 => (148, 190, 236),            // Frozen River
+
+        // Shores & Beaches
+        16 => (238, 224, 148),            // Beach
+        25 => (162, 162, 132),            // Stony Shore
+        26 => (240, 240, 200),            // Snowy Beach
+
+        // Plains, Meadows, Forests & Taigas
+        1 => (141, 179, 96),              // Plains
+        129 => (181, 219, 136),           // Sunflower Plains
+        182 => (140, 164, 112),           // Meadow
+        4 | 18 => (5, 102, 33),           // Forest
+        132 => (45, 142, 73),             // Flower Forest
+        27 | 28 => (48, 116, 68),         // Birch Forest
+        155 | 156 => (88, 156, 108),      // Old Growth Birch Forest
+        29 | 157 => (64, 81, 26),         // Dark Forest
+        192 => (247, 185, 220),           // Cherry Grove
+        193 => (168, 176, 164),           // Pale Garden
+        5 | 19 | 133 => (11, 102, 89),    // Taiga
+        32 | 33 => (89, 102, 81),         // Old Growth Pine Taiga
+        160 | 161 => (129, 142, 121),     // Old Growth Spruce Taiga
+        30 | 31 | 158 => (49, 85, 74),    // Snowy Taiga
+
+        // Swamps & Jungles
+        6 | 134 => (7, 249, 178),         // Swamp (bright teal-green distinguishable from forest)
+        191 => (58, 146, 110),            // Mangrove Swamp
+        21 | 22 | 149 => (83, 123, 9),    // Jungle
+        23 | 151 => (98, 139, 23),        // Sparse Jungle
+        168 | 169 => (118, 142, 20),      // Bamboo Jungle
+
+        // Dry / Warm Biomes
+        2 | 17 | 130 => (250, 148, 24),   // Desert (warm ChunkBase sand-amber)
+        35 => (189, 178, 95),             // Savanna
+        36 => (167, 157, 100),            // Savanna Plateau
+        163 | 164 => (229, 218, 135),     // Windswept Savanna
+        37 | 39 | 167 => (217, 69, 21),   // Badlands
+        38 | 166 => (176, 151, 101),      // Wooded Badlands
+        165 => (255, 109, 61),            // Eroded Badlands
+
+        // Snowy & Mountain Peaks
+        12 | 13 => (240, 246, 250),       // Snowy Plains
+        140 => (180, 220, 224),           // Ice Spikes
+        3 | 20 => (96, 96, 96),           // Windswept Hills
+        34 => (80, 112, 80),              // Windswept Forest
+        131 | 162 => (136, 136, 136),     // Windswept Gravelly Hills
+        183 => (196, 216, 224),           // Grove
+        184 => (218, 234, 242),           // Snowy Slopes
+        185 => (228, 236, 242),           // Jagged Peaks
+        186 => (208, 230, 246),           // Frozen Peaks
+        187 => (154, 156, 160),           // Stony Peaks
+
+        // Rare & Cave Biomes
+        14 | 15 => (255, 0, 255),         // Mushroom Fields
         188 => (122, 182, 68),            // Lush Caves
         189 => (154, 126, 104),           // Dripstone Caves
-        190 => (18, 56, 68),              // Deep Dark
-        191 => (82, 124, 62),             // Mangrove Swamp
-        192 => (244, 164, 198),           // Cherry Grove
-        193 => (166, 174, 162),           // Pale Garden
+        190 => (16, 48, 62),              // Deep Dark
+
+        // Nether Biomes
+        8 => (156, 56, 56),               // Nether Wastes
+        178 => (94, 72, 62),              // Soul Sand Valley
+        179 => (206, 44, 66),             // Crimson Forest
+        180 => (34, 166, 156),            // Warped Forest
+        181 => (88, 86, 100),             // Basalt Deltas
+
+        // End Biomes
+        9 => (214, 212, 154),             // The End (central island)
+        200 => (42, 34, 58),              // Small End Islands (void-purple)
+        201 => (186, 182, 130),           // End Midlands
+        202 => (228, 220, 152),           // End Highlands (End City islands!)
+        203 => (132, 126, 102),           // End Barrens
+
         _ => {
-            // Deterministic pleasant color hash for unknown/custom biomes
             let h = (biome_id as u32).wrapping_mul(2654435761);
             let r = 80 + ((h >> 16) & 0x7F) as u8;
             let g = 80 + ((h >> 8) & 0x7F) as u8;

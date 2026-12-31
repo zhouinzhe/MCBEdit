@@ -36,7 +36,6 @@ import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Menu
@@ -45,6 +44,7 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -230,6 +230,14 @@ fun MapWorkbenchScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Text("未探索区域种子群系底图", style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = state.showSeedBiomes, onCheckedChange = { vm.toggleSeedBiomes(it) })
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
                             "种子遗迹图层 (${state.seedResults.count { it.dimension == state.currentDimension }})",
                             style = MaterialTheme.typography.bodyMedium,
@@ -242,7 +250,7 @@ fun MapWorkbenchScreen(
 
                     NavigationDrawerItem(
                         icon = { Icon(Icons.Default.Explore, contentDescription = null) },
-                        label = { Text("种子地图 / ChunkBase") },
+                        label = { Text("离线种子地图（全图群系）") },
                         selected = false,
                         onClick = {
                             scope.launch { drawerState.close() }
@@ -424,7 +432,7 @@ fun MapWorkbenchScreen(
                         }
                     }
 
-                    // Quick ChunkBase Seed Layer Toggle + Collapsible Structure Filter Strip
+                    // Quick Offline Seed Layer Toggles (Structure Pins + Unexplored Biome Underlay)
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -459,27 +467,23 @@ fun MapWorkbenchScreen(
                                     label = {
                                         val count = state.seedResults.count { it.dimension == state.currentDimension }
                                         Text(
-                                            if (state.showSeedPinsOnMap) "遗迹图层 ($count)" else "遗迹图层",
+                                            if (state.showSeedPinsOnMap) "遗迹 ($count)" else "遗迹图层",
                                             style = MaterialTheme.typography.labelSmall,
                                             maxLines = 1,
                                         )
                                     },
                                 )
-                                AssistChip(
-                                    onClick = {
-                                        vm.openSeedFinder(
-                                            fromWorkbench = true,
-                                            modeOverride = SeedMapMode.CHUNKBASE_WEB,
-                                        )
-                                    },
+                                FilterChip(
+                                    selected = state.showSeedBiomes,
+                                    onClick = { vm.toggleSeedBiomes(!state.showSeedBiomes) },
                                     leadingIcon = {
                                         Icon(
-                                            Icons.Default.Language,
+                                            Icons.Default.Terrain,
                                             contentDescription = null,
                                             modifier = Modifier.size(14.dp),
                                         )
                                     },
-                                    label = { Text("ChunkBase", style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                                    label = { Text("群系底图", style = MaterialTheme.typography.labelSmall, maxLines = 1) },
                                 )
                             }
                         }
@@ -502,20 +506,13 @@ fun MapWorkbenchScreen(
                                         selected = active,
                                         onClick = { vm.toggleMapSeedStructureFilter(st.id) },
                                         leadingIcon = {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(16.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color(st.colorHex).copy(alpha = if (active) 1f else 0.35f)),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Text(
-                                                    structureEmblem(st.id),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = Color.White,
-                                                    fontWeight = FontWeight.Bold,
-                                                )
-                                            }
+                                            StructurePixelIcon(
+                                                structureId = st.id,
+                                                sprite = vm.getStructureTexture(st.id),
+                                                colorHex = st.colorHex,
+                                                size = 20.dp,
+                                                active = active,
+                                            )
                                         },
                                         label = { Text(st.zhName, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
                                     )
@@ -569,6 +566,7 @@ fun MapWorkbenchScreen(
                 state.selectedStructurePin?.let { pin ->
                     StructurePinPopupCard(
                         loc = pin,
+                        sprite = vm.getStructureTexture(pin.structureId),
                         hasOpenWorld = true,
                         onDismiss = { vm.selectStructurePin(null) },
                         onCopyTp = {
@@ -579,15 +577,6 @@ fun MapWorkbenchScreen(
                         onJumpWorldMap = null,
                         onTeleportPlayer = {
                             vm.teleportLocalPlayerTo(pin.blockX, pin.suggestedY, pin.blockZ, pin.dimension)
-                        },
-                        onOpenChunkBase = {
-                            vm.openSeedFinder(
-                                fromWorkbench = true,
-                                modeOverride = SeedMapMode.CHUNKBASE_WEB,
-                                targetDim = pin.dimension,
-                                targetX = pin.blockX,
-                                targetZ = pin.blockZ,
-                            )
                         },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -821,6 +810,7 @@ private fun TopDownMapCanvas(
         state.renderLayer,
         state.showSlimeChunks,
         state.showChunkGrid,
+        state.showSeedBiomes,
         lod,
         minTileX,
         maxTileX,
@@ -962,7 +952,7 @@ private fun TopDownMapCanvas(
             }
         }
 
-        // Live ChunkBase-style Seed Map structure badges overlay (drawn on top for crisp tap visibility)
+        // Live ChunkBase-style pixel structure badges overlay (drawn on top for crisp tap visibility)
         if (state.showSeedPinsOnMap && state.seedResults.isNotEmpty()) {
             val showLabels = ppb >= 1.15f
             val selPin = state.selectedStructurePin
@@ -970,11 +960,12 @@ private fun TopDownMapCanvas(
                 if (sLoc.dimension != state.currentDimension || sLoc == selPin) continue
                 val sx = (sLoc.blockX - state.cameraX) * ppb + halfW
                 val sy = (sLoc.blockZ - state.cameraZ) * ppb + halfH
-                if (sx < -36f * densityPx || sx > size.width + 36f * densityPx ||
-                    sy < -36f * densityPx || sy > size.height + 36f * densityPx
+                if (sx < -38f * densityPx || sx > size.width + 38f * densityPx ||
+                    sy < -38f * densityPx || sy > size.height + 38f * densityPx
                 ) continue
                 drawChunkBaseStructurePin(
                     loc = sLoc,
+                    sprite = vm.getStructureTexture(sLoc.structureId),
                     sx = sx,
                     sy = sy,
                     densityPx = densityPx,
@@ -993,6 +984,7 @@ private fun TopDownMapCanvas(
                 ) {
                     drawChunkBaseStructurePin(
                         loc = sel,
+                        sprite = vm.getStructureTexture(sel.structureId),
                         sx = sx,
                         sy = sy,
                         densityPx = densityPx,
@@ -1042,7 +1034,16 @@ private fun BlockInspectSheetContent(
                 "地表方块：${info.surfaceBlock}\n生物群系：${info.biomeName} (#${info.biomeId})" +
                     if (info.isSlimeChunk) "\n✓ 史莱姆区块（基岩版）" else ""
             } else {
-                "该区块尚未生成或已被标记裁剪。"
+                buildString {
+                    append("该区块尚未生成或已被标记裁剪。")
+                    if (info.biomeName.isNotBlank() && info.biomeName != "未知") {
+                        append("\n离线种子预测群系：${info.biomeName} (#${info.biomeId})")
+                        append("\n估算地表高度：Y≈${info.surfaceY}")
+                    }
+                    if (info.isSlimeChunk) {
+                        append("\n✓ 史莱姆区块（基岩版）")
+                    }
+                }
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -217,6 +217,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcbe-cubiomes"
+version = "0.1.0"
+
+[[package]]
 name = "mcbe-ffi"
 version = "0.1.0"
 dependencies = [
@@ -254,6 +258,7 @@ name = "mcbe-render"
 version = "0.1.0"
 dependencies = [
  "lru",
+ "mcbe-cubiomes",
  "mcbe-leveldb",
  "mcbe-nbt",
  "mcbe-world",
@@ -265,6 +270,7 @@ dependencies = [
 name = "mcbe-world"
 version = "0.1.0"
 dependencies = [
+ "mcbe-cubiomes",
  "mcbe-leveldb",
  "mcbe-nbt",
  "serde",
