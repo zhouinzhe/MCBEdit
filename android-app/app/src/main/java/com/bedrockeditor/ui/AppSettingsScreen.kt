@@ -124,13 +124,21 @@ fun AppSettingsScreen(
                 )
             }
 
-            // 1.5 游戏内真实物品贴图资源库
-            SettingsSectionCard(icon = Icons.Default.Image, title = "物品栏游戏内贴图") {
+            // 1.5 原版物品贴图 & 自定义材质包覆盖
+            SettingsSectionCard(icon = Icons.Default.Image, title = "物品栏原版贴图与材质包") {
                 Text(
-                    text = if (tex.textureCount > 0) {
-                        "已缓存 ${tex.textureCount} 张原始贴图（已映射 ${tex.mappedKeyCount} 个道具）\n来源：${tex.sourceLabel}"
-                    } else {
-                        "尚未提取游戏贴图。支持直接从本机已安装的 Minecraft 基岩版 APK（含分包）提取真实 16×16 像素贴图，或导入自定义 .mcpack / .zip 材质包。"
+                    text = buildString {
+                        if (tex.bundledCount > 0) {
+                            append("已内置原版材质图集（${tex.bundledMappedCount} 个物品与 3D 立体方块，离线免提取）\n")
+                            append("内置来源：${tex.bundledSourceLabel}")
+                        } else {
+                            append("内置原版图集未加载")
+                        }
+                        if (tex.hasCustomOverride) {
+                            append("\n当前已叠加自定义覆盖：${tex.customTextureCount} 张贴图（${tex.customSourceLabel}）")
+                        } else {
+                            append("\n如需替换风格，可选导入自定义 .mcpack / .zip 材质包进行叠加覆盖。")
+                        }
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -139,21 +147,21 @@ fun AppSettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(onClick = { vm.pullGameTexturesFromDevice() }) {
-                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (tex.textureCount > 0) "重新拉取游戏贴图" else "从本机 Minecraft 拉取贴图")
-                    }
                     FilledTonalButton(onClick = onImportTexturePack) {
                         Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("导入材质包 / APK")
+                        Text(if (tex.hasCustomOverride) "更换自定义材质包" else "导入自定义材质包 (.mcpack)")
                     }
-                    if (tex.textureCount > 0) {
+                    OutlinedButton(onClick = { vm.pullGameTexturesFromDevice() }) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("从本机 APK 覆盖")
+                    }
+                    if (tex.hasCustomOverride) {
                         OutlinedButton(onClick = { vm.clearGameTextureCache() }) {
                             Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("清空贴图缓存")
+                            Text("恢复内置原版材质")
                         }
                     }
                 }

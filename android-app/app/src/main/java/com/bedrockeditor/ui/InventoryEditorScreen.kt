@@ -77,7 +77,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -93,6 +92,7 @@ import com.bedrockeditor.bridge.ItemSlot
 import com.bedrockeditor.bridge.NativeWorldBridge
 import com.bedrockeditor.bridge.PlayerProfile
 import com.bedrockeditor.bridge.PlayerSummary
+import com.bedrockeditor.storage.ItemTextureSprite
 import kotlin.math.roundToInt
 
 private enum class SlotContainerKind {
@@ -175,7 +175,7 @@ fun InventoryEditorScreen(
     var onlyNonEmpty by remember { mutableStateOf(false) }
     val showDangerWarnings = state.appPreferences.showDangerWarnings
     val textureRev = state.textureStatus.revision
-    val textureLookup: (String) -> ImageBitmap? = remember(textureRev) {
+    val textureLookup: (String) -> ItemTextureSprite? = remember(textureRev) {
         { id -> vm.getItemTexture(id) }
     }
 
@@ -472,31 +472,26 @@ fun InventoryEditorScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    "游戏内物品贴图资源",
+                    "原版物品贴图与材质包管理",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = if (tex.textureCount > 0) {
-                        "当前已缓存 ${tex.textureCount} 张真实贴图（已映射 ${tex.mappedKeyCount} 个物品/方块）\n来源：${tex.sourceLabel}"
-                    } else {
-                        "支持从本机已安装的 Minecraft 基岩版 APK（含 Split 分包）直接提取真实 16×16 贴图，也可手动导入任意 .mcpack / .zip 材质包。所有贴图提取均在非特权沙盒完成。"
+                    text = buildString {
+                        if (tex.bundledCount > 0) {
+                            append("已内置原版材质图集（${tex.bundledMappedCount} 个道具，32×32 像素物品 + 3D 立体方块，离线免提取）。\n")
+                            append("来源：${tex.bundledSourceLabel}")
+                        } else {
+                            append("内置原版图集未加载，请导入 .mcpack / .zip 材质包。")
+                        }
+                        if (tex.hasCustomOverride) {
+                            append("\n\n当前已叠加自定义覆盖：${tex.customTextureCount} 张贴图（${tex.customSourceLabel}），未覆盖项自动回退原版。")
+                        }
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Button(
-                    onClick = {
-                        showTextureSheet = false
-                        vm.pullGameTexturesFromDevice()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (tex.textureCount > 0) "从本机 Minecraft 重新拉取贴图" else "从本机 Minecraft 一键拉取贴图")
-                }
-                FilledTonalButton(
                     onClick = {
                         showTextureSheet = false
                         onImportTexturePack()
@@ -505,9 +500,20 @@ fun InventoryEditorScreen(
                 ) {
                     Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("从文件导入材质包 (.mcpack / .zip / .apk)")
+                    Text(if (tex.hasCustomOverride) "更换自定义材质包 (.mcpack / .zip)" else "导入自定义材质包覆盖 (.mcpack / .zip)")
                 }
-                if (tex.textureCount > 0) {
+                FilledTonalButton(
+                    onClick = {
+                        showTextureSheet = false
+                        vm.pullGameTexturesFromDevice()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("从本机 Minecraft APK 叠加覆盖贴图")
+                }
+                if (tex.hasCustomOverride) {
                     OutlinedButton(
                         onClick = {
                             showTextureSheet = false
@@ -517,7 +523,7 @@ fun InventoryEditorScreen(
                     ) {
                         Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("清空本地贴图缓存")
+                        Text("移除自定义覆盖，恢复内置原版材质")
                     }
                 }
                 Spacer(Modifier.height(20.dp))
@@ -583,30 +589,31 @@ fun InventoryEditorScreen(
 }
 
 /**
- * Crisp pixel-art Minecraft item/block texture renderer using FilterQuality.None,
- * with a clean Material 3 fallback glyph badge before game textures are extracted.
+ * Crisp pixel-art Minecraft item & 3D isometric block texture renderer using FilterQuality.None,
+ * backed by the bundled official Mojang vanilla sprite atlas (and optional custom pack override),
+ * with a Material 3 glyph badge fallback for unrecognized addon IDs.
  */
 @Composable
 internal fun MinecraftItemIcon(
     itemId: String,
     textureRevision: Long,
-    textureLookup: (String) -> ImageBitmap?,
+    textureLookup: (String) -> ItemTextureSprite?,
     size: Dp = 32.dp,
     modifier: Modifier = Modifier,
 ) {
-    val bitmap = remember(itemId, textureRevision) {
+    val sprite = remember(itemId, textureRevision) {
         if (itemId.isBlank()) null else textureLookup(itemId)
     }
-    if (bitmap != null) {
+    if (sprite != null) {
         Canvas(
             modifier = modifier
                 .size(size)
                 .clip(RoundedCornerShape(6.dp)),
         ) {
             drawImage(
-                image = bitmap,
-                srcOffset = IntOffset.Zero,
-                srcSize = IntSize(bitmap.width, bitmap.height),
+                image = sprite.bitmap,
+                srcOffset = sprite.srcOffset,
+                srcSize = sprite.srcSize,
                 dstOffset = IntOffset.Zero,
                 dstSize = IntSize(this.size.width.roundToInt(), this.size.height.roundToInt()),
                 filterQuality = FilterQuality.None,
@@ -1005,7 +1012,7 @@ private fun SlotGrid(
     slotLabelOverride: ((Int) -> String)? = null,
     catalogLookup: (String) -> String?,
     textureRevision: Long,
-    textureLookup: (String) -> ImageBitmap?,
+    textureLookup: (String) -> ItemTextureSprite?,
     onClickSlot: (Int) -> Unit,
 ) {
     val rows = slots.chunked(columns)
@@ -1321,7 +1328,7 @@ private fun ItemSlotEditorDialog(
     defaultStrictLegalEnchants: Boolean,
     onToggleDefaultStrictLegal: (Boolean) -> Unit,
     textureRevision: Long,
-    textureLookup: (String) -> ImageBitmap?,
+    textureLookup: (String) -> ItemTextureSprite?,
     onDismiss: () -> Unit,
     onApply: (ItemSlot) -> Unit,
 ) {
@@ -1670,7 +1677,7 @@ private fun ItemSlotEditorDialog(
 @Composable
 private fun ItemCatalogPickerDialog(
     textureRevision: Long,
-    textureLookup: (String) -> ImageBitmap?,
+    textureLookup: (String) -> ItemTextureSprite?,
     onSelect: (ItemCatalogEntry) -> Unit,
     onSelectCustomId: (String) -> Unit,
     onDismiss: () -> Unit,

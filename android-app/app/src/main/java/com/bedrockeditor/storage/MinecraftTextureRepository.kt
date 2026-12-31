@@ -1,13 +1,14 @@
 package com.bedrockeditor.storage
 
 import android.content.Context
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import com.bedrockeditor.root.PackageApkInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,32 +18,62 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
-import java.util.zip.ZipInputStream
+
+/**
+ * Lightweight sprite descriptor pointing either to a single cell inside the bundled vanilla
+ * sprite atlas or to an individual decoded custom resource-pack texture.
+ */
+data class ItemTextureSprite(
+    val bitmap: ImageBitmap,
+    val srcOffset: IntOffset,
+    val srcSize: IntSize,
+)
 
 @Serializable
 data class TexturePackStatus(
     val textureCount: Int = 0,
     val mappedKeyCount: Int = 0,
-    val sourceLabel: String = "未提取",
+    val sourceLabel: String = "内置原版材质",
     val extractedAtMs: Long = 0L,
     val revision: Long = 0L,
+    val bundledCount: Int = 0,
+    val bundledMappedCount: Int = 0,
+    val bundledSourceLabel: String = "",
+    val customTextureCount: Int = 0,
+    val customMappedCount: Int = 0,
+    val customSourceLabel: String = "",
+) {
+    val hasCustomOverride: Boolean get() = customTextureCount > 0
+}
+
+@Serializable
+private data class BundledAtlasMeta(
+    val formatVersion: Int = 1,
+    val source: String = "",
+    val tileSize: Int = 32,
+    val columns: Int = 1,
+    val rows: Int = 1,
+    val uniqueTiles: Int = 0,
+    val mappedItems: Int = 0,
+    val items: Map<String, Int> = emptyMap(),
 )
 
 /**
- * Extracts, normalizes, caches, and serves real in-game Minecraft Bedrock item & block textures
- * directly from installed Minecraft APK(s) (base + split APKs) or user-imported `.mcpack` / `.zip` / `.apk`.
+ * Serves authentic Minecraft Bedrock vanilla item & 3D isometric block textures out of the box
+ * via a compact bundled 32×32 sprite atlas (`assets/vanilla_textures/atlas.png` + `atlas.json`),
+ * and optionally layers user-imported `.mcpack` / `.zip` / `.apk` custom textures on top.
  *
  * Security & Performance:
- * - Always runs inside the unprivileged App process (never parses zips or images in uid=0 RootService).
- * - Decodes both PNG and Bedrock TGA (type 2 uncompressed & type 10 RLE, 24/32-bit).
- * - Crops vertical animated texture strips (e.g., compass, clock, prismarine) to crisp frame 0.
- * - Keeps an in-memory LRU cache of decoded ImageBitmaps for 60fps Compose rendering with FilterQuality.None.
+ * - Zero Root / zero runtime APK extraction required for full 1,452+ vanilla item icons.
+ * - Bundled atlas uploads once to GPU as a single ImageBitmap (~5.7 MB RAM) and renders every
+ *   item with zero per-item bitmap allocations using FilterQuality.None.
+ * - Custom pack extraction always runs inside the unprivileged App process (never uid=0 RootService),
+ *   decodes PNG + TGA (type 2/10), filters PBR maps (`_mers.tga`, `_mer.*`), and crops animated strips.
  */
 class MinecraftTextureRepository(private val context: Context) {
     private val json = Json {
@@ -55,56 +86,200 @@ class MinecraftTextureRepository(private val context: Context) {
     private val indexFile = File(rootDir, "index.json")
     private val metaFile = File(rootDir, "meta.json")
 
+    // Bundled vanilla sprite atlas (loaded from APK assets/vanilla_textures/)
+    private val bundledMeta: BundledAtlasMeta? = loadBundledAtlasMeta()
+    private val bundledItems: Map<String, Int> = bundledMeta?.items.orEmpty()
+    private val atlasLoadLock = Any()
+    @Volatile
+    private var bundledAtlasBitmap: ImageBitmap? = null
+    @Volatile
+    private var bundledAtlasLoadAttempted: Boolean = false
+
+    // Optional user-imported custom override pack cache
     private val keyToRelFile = ConcurrentHashMap<String, String>()
     private val bitmapCache = LruCache<String, ImageBitmap>(512)
-    private val negativeCache = ConcurrentHashMap.newKeySet<String>()
+    private val customNegativeCache = ConcurrentHashMap.newKeySet<String>()
 
     private val _status = MutableStateFlow(loadSavedStatusAndIndex())
     val status: StateFlow<TexturePackStatus> = _status.asStateFlow()
 
+    private fun loadBundledAtlasMeta(): BundledAtlasMeta? {
+        return runCatching {
+            context.assets.open(BUNDLED_ATLAS_JSON_ASSET).bufferedReader(Charsets.UTF_8).use { reader ->
+                json.decodeFromString<BundledAtlasMeta>(reader.readText())
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Decodes the bundled vanilla sprite atlas once on a background thread so opening the
+     * inventory editor renders every icon on frame 1 with zero stall.
+     */
+    fun prewarmBundledAtlas() {
+        ensureBundledAtlasBitmap()
+    }
+
+    private fun ensureBundledAtlasBitmap(): ImageBitmap? {
+        bundledAtlasBitmap?.let { return it }
+        if (bundledAtlasLoadAttempted) return null
+        synchronized(atlasLoadLock) {
+            bundledAtlasBitmap?.let { return it }
+            if (bundledAtlasLoadAttempted) return null
+            bundledAtlasLoadAttempted = true
+            val opts = BitmapFactory.Options().apply {
+                inScaled = false
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val bmp = runCatching {
+                context.assets.open(BUNDLED_ATLAS_PNG_ASSET).use { input ->
+                    BitmapFactory.decodeStream(input, null, opts)
+                }
+            }.getOrNull()
+            val img = bmp?.asImageBitmap()
+            bundledAtlasBitmap = img
+            return img
+        }
+    }
+
+    private fun buildCombinedStatus(
+        customCount: Int,
+        customMapped: Int,
+        customLabel: String,
+        extractedAtMs: Long,
+        revision: Long,
+    ): TexturePackStatus {
+        val bCount = bundledMeta?.uniqueTiles ?: 0
+        val bMapped = bundledMeta?.mappedItems ?: 0
+        val bSource = bundledMeta?.source?.takeIf { it.isNotBlank() }?.let { "内置原版 ($it)" }
+            ?: if (bCount > 0) "内置原版材质" else ""
+
+        val effectiveSource = when {
+            customCount > 0 && bCount > 0 -> "$customLabel（叠加覆盖 $bSource）"
+            customCount > 0 -> customLabel
+            bCount > 0 -> bSource
+            else -> "未加载"
+        }
+        return TexturePackStatus(
+            textureCount = bCount + customCount,
+            mappedKeyCount = maxOf(bMapped, customMapped),
+            sourceLabel = effectiveSource,
+            extractedAtMs = extractedAtMs,
+            revision = revision,
+            bundledCount = bCount,
+            bundledMappedCount = bMapped,
+            bundledSourceLabel = bSource,
+            customTextureCount = customCount,
+            customMappedCount = customMapped,
+            customSourceLabel = customLabel,
+        )
+    }
+
     private fun loadSavedStatusAndIndex(): TexturePackStatus {
         keyToRelFile.clear()
-        negativeCache.clear()
+        customNegativeCache.clear()
         if (indexFile.exists()) {
             runCatching {
                 val map = json.decodeFromString<Map<String, String>>(indexFile.readText(Charsets.UTF_8))
                 keyToRelFile.putAll(map)
             }
         }
-        val meta = if (metaFile.exists()) {
+        val savedMeta = if (metaFile.exists()) {
             runCatching { json.decodeFromString<TexturePackStatus>(metaFile.readText(Charsets.UTF_8)) }.getOrNull()
         } else {
             null
         }
-        return meta ?: TexturePackStatus(
-            textureCount = texDir.listFiles()?.size ?: 0,
-            mappedKeyCount = keyToRelFile.size,
-            sourceLabel = if (keyToRelFile.isNotEmpty()) "本地缓存" else "未提取",
+        val customCount = if (keyToRelFile.isNotEmpty()) {
+            savedMeta?.customTextureCount?.takeIf { it > 0 }
+                ?: savedMeta?.textureCount?.takeIf { it > 0 && savedMeta.bundledCount == 0 }
+                ?: (texDir.listFiles()?.size ?: 0)
+        } else {
+            0
+        }
+        val customLabel = if (customCount > 0) {
+            savedMeta?.customSourceLabel?.takeIf { it.isNotBlank() }
+                ?: savedMeta?.sourceLabel?.takeIf { it.isNotBlank() && it != "未提取" }
+                ?: "本地自定义材质包"
+        } else {
+            ""
+        }
+        return buildCombinedStatus(
+            customCount = customCount,
+            customMapped = keyToRelFile.size,
+            customLabel = customLabel,
+            extractedAtMs = savedMeta?.extractedAtMs ?: 0L,
+            revision = savedMeta?.revision ?: 0L,
         )
     }
 
     /**
-     * Fast O(1) lookup for a Minecraft item/block texture (returns null if not extracted yet).
+     * Fast O(1) lookup returning either a custom override texture (if imported) or a crisp
+     * 32×32 sprite cell from the bundled official Mojang vanilla atlas.
      */
-    fun getItemBitmap(itemId: String): ImageBitmap? {
-        if (itemId.isBlank() || keyToRelFile.isEmpty()) return null
+    fun getItemSprite(itemId: String): ItemTextureSprite? {
+        if (itemId.isBlank()) return null
         val short = itemId.trim().lowercase().removePrefix("minecraft:")
+
+        // 1. Check user-imported custom override pack first (if present)
+        if (keyToRelFile.isNotEmpty()) {
+            val customBmp = getCustomOverrideBitmap(short)
+            if (customBmp != null) {
+                return ItemTextureSprite(
+                    bitmap = customBmp,
+                    srcOffset = IntOffset.Zero,
+                    srcSize = IntSize(customBmp.width, customBmp.height),
+                )
+            }
+        }
+
+        // 2. Fallback seamlessly to the bundled Mojang vanilla sprite atlas
+        val meta = bundledMeta ?: return null
+        val tileIndex = resolveBundledTileIndex(short) ?: return null
+        val atlas = ensureBundledAtlasBitmap() ?: return null
+        val cols = meta.columns.coerceAtLeast(1)
+        val tileSize = meta.tileSize.coerceAtLeast(16)
+        val col = tileIndex % cols
+        val row = tileIndex / cols
+        val x = col * tileSize
+        val y = row * tileSize
+        if (x + tileSize > atlas.width || y + tileSize > atlas.height) return null
+        return ItemTextureSprite(
+            bitmap = atlas,
+            srcOffset = IntOffset(x, y),
+            srcSize = IntSize(tileSize, tileSize),
+        )
+    }
+
+    private fun resolveBundledTileIndex(short: String): Int? {
+        bundledItems[short]?.let { return it }
+        if (short.startsWith("waxed_")) {
+            bundledItems[short.removePrefix("waxed_")]?.let { return it }
+        }
+        if (short.startsWith("infested_")) {
+            bundledItems[short.removePrefix("infested_")]?.let { return it }
+        }
+        EXPLICIT_ALIASES[short]?.forEach { alias ->
+            bundledItems[alias]?.let { return it }
+        }
+        return null
+    }
+
+    private fun getCustomOverrideBitmap(short: String): ImageBitmap? {
         bitmapCache.get(short)?.let { return it }
-        if (short in negativeCache) return null
+        if (short in customNegativeCache) return null
 
         val relFile = resolveRelativeTextureFile(short)
         if (relFile == null) {
-            negativeCache.add(short)
+            customNegativeCache.add(short)
             return null
         }
         val file = File(texDir, relFile)
         if (!file.exists()) {
-            negativeCache.add(short)
+            customNegativeCache.add(short)
             return null
         }
         val bmp = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
         if (bmp == null) {
-            negativeCache.add(short)
+            customNegativeCache.add(short)
             return null
         }
         val img = bmp.asImageBitmap()
@@ -112,17 +287,20 @@ class MinecraftTextureRepository(private val context: Context) {
         return img
     }
 
+    /**
+     * Clears any user-imported custom texture override cache and restores the bundled vanilla atlas.
+     */
     fun clearCache() {
         bitmapCache.evictAll()
-        negativeCache.clear()
+        customNegativeCache.clear()
         keyToRelFile.clear()
         texDir.listFiles()?.forEach { it.delete() }
         if (indexFile.exists()) indexFile.delete()
         if (metaFile.exists()) metaFile.delete()
-        _status.value = TexturePackStatus(
-            textureCount = 0,
-            mappedKeyCount = 0,
-            sourceLabel = "未提取",
+        _status.value = buildCombinedStatus(
+            customCount = 0,
+            customMapped = 0,
+            customLabel = "",
             extractedAtMs = 0L,
             revision = _status.value.revision + 1,
         )
@@ -358,10 +536,10 @@ class MinecraftTextureRepository(private val context: Context) {
             stagingTexDir.deleteRecursively()
         }
 
-        val newStatus = TexturePackStatus(
-            textureCount = pathToSavedFile.size,
-            mappedKeyCount = finalIndex.size,
-            sourceLabel = sourceLabel,
+        val newStatus = buildCombinedStatus(
+            customCount = pathToSavedFile.size,
+            customMapped = finalIndex.size,
+            customLabel = sourceLabel,
             extractedAtMs = System.currentTimeMillis(),
             revision = _status.value.revision + 1,
         )
@@ -370,7 +548,7 @@ class MinecraftTextureRepository(private val context: Context) {
         metaFile.writeText(json.encodeToString(newStatus), Charsets.UTF_8)
 
         bitmapCache.evictAll()
-        negativeCache.clear()
+        customNegativeCache.clear()
         keyToRelFile.clear()
         keyToRelFile.putAll(finalIndex)
         _status.value = newStatus
@@ -414,7 +592,8 @@ class MinecraftTextureRepository(private val context: Context) {
             (packRel.startsWith("textures/items/") || packRel.startsWith("textures/blocks/")) &&
                 (packRel.endsWith(".png") || packRel.endsWith(".tga")) &&
                 !packRel.endsWith("_mer.png") && !packRel.endsWith("_mer.tga") &&
-                !packRel.endsWith("_normal.png") && !packRel.endsWith("_normal.tga") &&
+                !packRel.endsWith("_mers.png") && !packRel.endsWith("_mers.tga") &&
+                !packRel.endsWith("_normal.tga") &&
                 !packRel.endsWith("_heightmap.png") ->
                 PackCandidate(
                     priority,
@@ -804,6 +983,9 @@ class MinecraftTextureRepository(private val context: Context) {
     }
 
     companion object {
+        private const val BUNDLED_ATLAS_PNG_ASSET = "vanilla_textures/atlas.png"
+        private const val BUNDLED_ATLAS_JSON_ASSET = "vanilla_textures/atlas.json"
+
         private val DEFAULT_TEXTURE_PACKAGES = listOf(
             "com.mojang.minecraftpe",
             "com.mojang.minecraftpe.beta",

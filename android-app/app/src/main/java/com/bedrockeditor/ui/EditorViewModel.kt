@@ -26,6 +26,7 @@ import com.bedrockeditor.root.RootWorldMeta
 import com.bedrockeditor.storage.AppPreferences
 import com.bedrockeditor.storage.AppSettingsRepository
 import com.bedrockeditor.storage.BackupRecord
+import com.bedrockeditor.storage.ItemTextureSprite
 import com.bedrockeditor.storage.MinecraftTextureRepository
 import com.bedrockeditor.storage.SandboxWorkspaceManager
 import com.bedrockeditor.storage.SandboxWorldEntry
@@ -177,12 +178,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 _state.update { it.copy(textureStatus = texStatus) }
             }
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            textureRepo.prewarmBundledAtlas()
+        }
     }
 
-    fun getItemTexture(itemId: String): ImageBitmap? = textureRepo.getItemBitmap(itemId)
+    fun getItemTexture(itemId: String): ItemTextureSprite? = textureRepo.getItemSprite(itemId)
 
     fun pullGameTexturesFromDevice() {
-        runBusy("正在从本机 Minecraft 安装包提取真实物品贴图...") {
+        runBusy("正在从本机 Minecraft 安装包提取自定义覆盖贴图...") {
             val pkgs = _state.value.targetPackages
             val rootApks = if (rootClient.isConnected) {
                 rootClient.resolvePackageApkPaths(pkgs).getOrDefault(emptyList())
@@ -203,18 +207,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             }
             _state.update {
                 it.copy(
-                    toastMessage = "已成功提取 ${result.textureCount} 张游戏内贴图（映射 ${result.mappedKeyCount} 个道具，来源：${result.sourceLabel}）"
+                    toastMessage = "已叠加提取 ${result.customTextureCount} 张游戏贴图（来源：${result.customSourceLabel.ifBlank { result.sourceLabel }}）"
                 )
             }
         }
     }
 
     fun importTexturePackArchive(uri: Uri, displayName: String?) {
-        runBusy("正在从材质包提取物品与方块贴图...") {
+        runBusy("正在导入自定义材质包覆盖贴图...") {
             val result = textureRepo.extractFromArchiveUri(uri, displayName)
             _state.update {
                 it.copy(
-                    toastMessage = "已导入 ${result.textureCount} 张贴图（映射 ${result.mappedKeyCount} 个道具）"
+                    toastMessage = "已导入 ${result.customTextureCount} 张自定义贴图（未覆盖项将自动回退至内置原版材质）"
                 )
             }
         }
@@ -223,7 +227,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun clearGameTextureCache() {
         viewModelScope.launch(Dispatchers.IO) {
             textureRepo.clearCache()
-            _state.update { it.copy(toastMessage = "已清空游戏贴图缓存") }
+            _state.update { it.copy(toastMessage = "已清除自定义覆盖材质，恢复默认内置原版贴图") }
         }
     }
 
