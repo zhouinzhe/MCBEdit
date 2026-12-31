@@ -34,4 +34,10 @@ interface IWorldBridgeService {
         String allowedAppSandboxRoot,
         String originalMetadataJson
     );
+
+    /**
+     * Resolves public base/split APK file paths for whitelisted Minecraft packages (via argv `pm path`),
+     * enabling the unprivileged App process to read game textures without running zip parsing in uid=0.
+     */
+    String resolvePackageApkPaths(in String[] targetPackages);
 }

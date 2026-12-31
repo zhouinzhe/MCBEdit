@@ -127,9 +127,15 @@ impl WorldSession {
         if let Ok(keys) = db.list_keys_matching(|k| {
             parse_chunk_key(k)
                 .map(|p| {
-                    p.tag == chunk_tag::SUBCHUNK_PREFIX
-                        || p.tag == chunk_tag::VERSION
-                        || p.tag == chunk_tag::LEGACY_TERRAIN
+                    matches!(
+                        p.tag,
+                        chunk_tag::SUBCHUNK_PREFIX
+                            | chunk_tag::VERSION
+                            | chunk_tag::VERSION_LEGACY
+                            | chunk_tag::LEGACY_TERRAIN
+                            | chunk_tag::DATA_3D
+                            | chunk_tag::DATA_2D
+                    )
                 })
                 .unwrap_or(false)
         }) {

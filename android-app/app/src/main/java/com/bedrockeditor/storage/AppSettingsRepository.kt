@@ -42,6 +42,7 @@ data class AppPreferences(
 
     // Editor & Safety
     val nbtShowChineseTranslations: Boolean = true,
+    val strictLegalEnchantments: Boolean = true,
     val showDangerWarnings: Boolean = true,
     val strictMinecraftRunningCheck: Boolean = true,
     val autoBackupBeforeRootPush: Boolean = true,
@@ -74,6 +75,7 @@ class AppSettingsRepository(context: Context) {
         chunkBasePlatform = prefs.getString("chunkbase_platform", "bedrock_1_21_60") ?: "bedrock_1_21_60",
         defaultSeedScanRadius = prefs.getInt("seed_scan_radius", 3000).coerceIn(1500, 12000),
         nbtShowChineseTranslations = prefs.getBoolean("nbt_cn_trans", true),
+        strictLegalEnchantments = prefs.getBoolean("strict_legal_enchants", true),
         showDangerWarnings = prefs.getBoolean("show_danger_warnings", true),
         strictMinecraftRunningCheck = prefs.getBoolean("strict_mc_running_check", true),
         autoBackupBeforeRootPush = prefs.getBoolean("auto_backup_before_push", true),
@@ -93,6 +95,7 @@ class AppSettingsRepository(context: Context) {
             .putString("chunkbase_platform", next.chunkBasePlatform)
             .putInt("seed_scan_radius", next.defaultSeedScanRadius)
             .putBoolean("nbt_cn_trans", next.nbtShowChineseTranslations)
+            .putBoolean("strict_legal_enchants", next.strictLegalEnchantments)
             .putBoolean("show_danger_warnings", next.showDangerWarnings)
             .putBoolean("strict_mc_running_check", next.strictMinecraftRunningCheck)
             .putBoolean("auto_backup_before_push", next.autoBackupBeforeRootPush)

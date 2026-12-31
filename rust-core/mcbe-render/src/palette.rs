@@ -4,36 +4,39 @@ use mcbe_world::Dimension;
 pub fn block_rgb(name: &str) -> (u8, u8, u8) {
     let short = name.strip_prefix("minecraft:").unwrap_or(name);
     match short {
+        // Void / Air
+        "air" | "cave_air" | "void_air" => (18, 22, 31),
+
         // Natural Overworld terrain
-        "grass_block" | "grass" => (106, 168, 79),
-        "dirt" | "coarse_dirt" | "rooted_dirt" => (134, 96, 67),
-        "dirt_with_roots" => (134, 96, 67),
+        "grass_block" | "grass" | "short_grass" | "tallgrass" | "tall_grass" => (106, 168, 79),
+        "dirt" | "coarse_dirt" | "rooted_dirt" | "dirt_with_roots" => (134, 96, 67),
         "grass_path" | "dirt_path" => (148, 121, 65),
         "farmland" => (114, 78, 49),
         "podzol" => (114, 83, 46),
         "mycelium" => (111, 99, 105),
-        "mud" | "packed_mud" => (60, 57, 61),
-        "moss_block" | "moss_carpet" => (98, 120, 45),
+        "mud" | "packed_mud" | "mud_bricks" | "mud_brick_stairs" | "mud_brick_slab" => (96, 86, 84),
+        "muddy_mangrove_roots" => (76, 66, 60),
+        "moss_block" | "moss_carpet" | "azalea" | "flowering_azalea" | "big_dripleaf" => (98, 124, 46),
         "pale_moss_block" | "pale_moss_carpet" => (118, 125, 114),
-        "stone" | "cobblestone" | "smooth_stone" => (125, 125, 125),
+        "stone" | "cobblestone" | "smooth_stone" | "mossy_cobblestone" | "infested_stone" => (125, 125, 125),
         "andesite" | "polished_andesite" => (136, 136, 138),
         "diorite" | "polished_diorite" => (196, 196, 198),
         "granite" | "polished_granite" => (154, 108, 88),
-        "deepslate" | "cobbled_deepslate" | "polished_deepslate" => (72, 72, 79),
-        "tuff" | "tuff_bricks" | "polished_tuff" => (108, 109, 102),
+        "deepslate" | "cobbled_deepslate" | "polished_deepslate" | "deepslate_bricks" | "deepslate_tiles" | "reinforced_deepslate" => (72, 72, 79),
+        "tuff" | "tuff_bricks" | "polished_tuff" | "chiseled_tuff" => (108, 109, 102),
         "calcite" => (223, 224, 220),
         "dripstone_block" | "pointed_dripstone" => (134, 107, 92),
         "bedrock" => (42, 42, 42),
-        "gravel" => (132, 127, 126),
+        "gravel" | "suspicious_gravel" => (132, 127, 126),
         "clay" => (158, 164, 176),
-        "sand" | "sandstone" | "smooth_sandstone" | "chiseled_sandstone" => (219, 207, 163),
-        "red_sand" | "red_sandstone" | "smooth_red_sandstone" => (190, 102, 33),
+        "sand" | "suspicious_sand" | "sandstone" | "smooth_sandstone" | "chiseled_sandstone" | "cut_sandstone" => (219, 207, 163),
+        "red_sand" | "red_sandstone" | "smooth_red_sandstone" | "cut_red_sandstone" => (190, 102, 33),
         "snow" | "snow_layer" | "powder_snow" => (240, 245, 247),
         "ice" | "packed_ice" | "blue_ice" | "frosted_ice" => (145, 189, 255),
         "water" | "flowing_water" | "bubble_column" => (48, 108, 212),
         "lava" | "flowing_lava" => (235, 96, 20),
 
-        // Foliage & Trees (through 1.21–26.x including Cherry, Mangrove, Pale Oak)
+        // Foliage, Trees & Crops (through 1.21–26.x)
         "oak_leaves" | "leaves" => (72, 128, 46),
         "spruce_leaves" => (55, 94, 56),
         "birch_leaves" => (102, 146, 72),
@@ -47,71 +50,97 @@ pub fn block_rgb(name: &str) -> (u8, u8, u8) {
         "pale_oak_log" | "pale_oak_wood" | "pale_oak_planks" => (214, 207, 199),
         "creaking_heart" => (94, 77, 66),
         "resin_block" | "resin_bricks" | "resin_clump" => (222, 118, 38),
-        "cherry_log" | "cherry_planks" => (224, 174, 168),
-        "oak_log" | "oak_planks" | "log" | "planks" => (156, 127, 78),
-        "spruce_log" | "spruce_planks" => (114, 84, 48),
-        "birch_log" | "birch_planks" => (208, 196, 144),
-        "dark_oak_log" | "dark_oak_planks" | "log2" => (76, 52, 26),
-        "bamboo" | "bamboo_block" | "bamboo_planks" => (128, 166, 56),
+        "cherry_log" | "cherry_planks" | "cherry_wood" => (224, 174, 168),
+        "oak_log" | "oak_planks" | "oak_wood" | "log" | "planks" => (156, 127, 78),
+        "spruce_log" | "spruce_planks" | "spruce_wood" => (114, 84, 48),
+        "birch_log" | "birch_planks" | "birch_wood" => (208, 196, 144),
+        "jungle_log" | "jungle_planks" | "jungle_wood" => (158, 114, 78),
+        "acacia_log" | "acacia_planks" | "acacia_wood" => (168, 92, 54),
+        "dark_oak_log" | "dark_oak_planks" | "dark_oak_wood" | "log2" => (76, 52, 26),
+        "mangrove_log" | "mangrove_planks" | "mangrove_wood" => (122, 58, 52),
+        "bamboo" | "bamboo_block" | "bamboo_planks" | "bamboo_mosaic" => (128, 166, 56),
         "cactus" => (82, 132, 46),
         "sugar_cane" | "reeds" => (134, 184, 92),
+        "waterlily" | "lily_pad" => (62, 132, 52),
+        "wheat" | "hay_block" => (196, 164, 52),
+        "carrots" | "potatoes" | "beetroot" => (92, 148, 54),
+        "pumpkin" | "carved_pumpkin" | "lit_pumpkin" | "jack_o_lantern" => (210, 126, 32),
+        "melon_block" => (136, 168, 48),
+        "red_mushroom_block" => (182, 44, 42),
+        "brown_mushroom_block" => (148, 112, 82),
+        "mushroom_stem" => (208, 202, 190),
+        "bee_nest" | "beehive" | "honeycomb_block" | "honey_block" => (224, 174, 54),
+        "slime" => (118, 196, 98),
+        "sponge" | "wet_sponge" => (206, 196, 74),
+        "dried_kelp_block" => (56, 72, 44),
 
-        // Terracotta / Badlands
+        // Terracotta / Badlands (all 16 colors)
         "hardened_clay" | "terracotta" => (152, 94, 67),
-        "red_terracotta" => (143, 61, 46),
-        "orange_terracotta" => (161, 83, 37),
-        "yellow_terracotta" => (186, 133, 35),
         "white_terracotta" => (209, 178, 161),
+        "orange_terracotta" => (161, 83, 37),
+        "magenta_terracotta" => (149, 88, 108),
+        "light_blue_terracotta" => (113, 108, 137),
+        "yellow_terracotta" => (186, 133, 35),
+        "lime_terracotta" => (103, 117, 52),
+        "pink_terracotta" => (161, 78, 78),
+        "gray_terracotta" => (57, 42, 35),
+        "light_gray_terracotta" | "silver_terracotta" => (135, 106, 97),
+        "cyan_terracotta" => (86, 91, 91),
+        "purple_terracotta" => (118, 70, 86),
+        "blue_terracotta" => (74, 59, 91),
         "brown_terracotta" => (77, 51, 35),
-        "light_gray_terracotta" => (135, 106, 97),
+        "green_terracotta" => (76, 83, 42),
+        "red_terracotta" => (143, 61, 46),
+        "black_terracotta" => (37, 22, 16),
 
         // Deep Dark, Trial Chambers & Ores
-        "sculk" | "sculk_vein" | "sculk_catalyst" | "sculk_shrieker" | "sculk_sensor" => (14, 44, 54),
+        "sculk" | "sculk_vein" | "sculk_catalyst" | "sculk_shrieker" | "sculk_sensor" | "calibrated_sculk_sensor" => (14, 44, 54),
         "amethyst_block" | "budding_amethyst" => (138, 96, 196),
         "obsidian" | "crying_obsidian" => (28, 20, 44),
-        "coal_ore" | "deepslate_coal_ore" => (62, 62, 62),
-        "iron_ore" | "deepslate_iron_ore" => (176, 148, 128),
-        "copper_ore" | "deepslate_copper_ore" => (168, 110, 82),
-        "gold_ore" | "deepslate_gold_ore" | "nether_gold_ore" => (224, 196, 70),
-        "redstone_ore" | "deepslate_redstone_ore" => (196, 44, 44),
-        "lapis_ore" | "deepslate_lapis_ore" => (46, 90, 186),
-        "diamond_ore" | "deepslate_diamond_ore" => (78, 224, 214),
-        "emerald_ore" | "deepslate_emerald_ore" => (46, 208, 96),
-        "ancient_debris" => (108, 76, 62),
+        "coal_ore" | "deepslate_coal_ore" | "coal_block" => (54, 54, 56),
+        "iron_ore" | "deepslate_iron_ore" | "iron_block" | "raw_iron_block" => (188, 178, 170),
+        "copper_ore" | "deepslate_copper_ore" | "raw_copper_block" => (168, 110, 82),
+        "gold_ore" | "deepslate_gold_ore" | "nether_gold_ore" | "gold_block" | "raw_gold_block" => (232, 198, 68),
+        "redstone_ore" | "deepslate_redstone_ore" | "redstone_block" => (196, 44, 44),
+        "lapis_ore" | "deepslate_lapis_ore" | "lapis_block" => (46, 90, 186),
+        "diamond_ore" | "deepslate_diamond_ore" | "diamond_block" => (78, 224, 214),
+        "emerald_ore" | "deepslate_emerald_ore" | "emerald_block" => (46, 208, 96),
+        "netherite_block" | "ancient_debris" => (78, 66, 68),
         "trial_spawner" | "vault" => (62, 112, 114),
         "crafter" => (148, 132, 126),
 
         // Nether blocks
         "netherrack" => (112, 42, 42),
-        "nether_brick" | "nether_bricks" | "red_nether_brick" => (56, 28, 34),
-        "crimson_nylium" | "nether_wart_block" | "crimson_stem" => (144, 34, 46),
-        "warped_nylium" | "warped_wart_block" | "warped_stem" => (28, 134, 126),
+        "nether_brick" | "nether_bricks" | "red_nether_brick" | "cracked_nether_bricks" | "chiseled_nether_bricks" => (56, 28, 34),
+        "crimson_nylium" | "nether_wart_block" | "crimson_stem" | "crimson_planks" => (144, 34, 46),
+        "warped_nylium" | "warped_wart_block" | "warped_stem" | "warped_planks" => (28, 134, 126),
         "soul_sand" | "soul_soil" => (82, 62, 50),
         "basalt" | "polished_basalt" | "smooth_basalt" => (78, 78, 86),
-        "blackstone" | "polished_blackstone" | "polished_blackstone_bricks" => (44, 40, 48),
-        "glowstone" | "shroomlight" => (240, 204, 116),
+        "blackstone" | "polished_blackstone" | "polished_blackstone_bricks" | "gilded_blackstone" => (44, 40, 48),
+        "glowstone" | "shroomlight" | "ochre_froglight" | "verdant_froglight" | "pearlescent_froglight" => (240, 204, 116),
         "magma" => (168, 72, 34),
-        "quartz_ore" | "quartz_block" => (224, 216, 204),
+        "quartz_ore" | "quartz_block" | "smooth_quartz" | "quartz_bricks" | "bone_block" => (224, 216, 204),
 
         // End blocks
-        "end_stone" | "end_bricks" => (219, 222, 158),
+        "end_stone" | "end_bricks" | "end_stone_bricks" => (219, 222, 158),
         "purpur_block" | "purpur_stairs" | "purpur_pillar" => (170, 126, 170),
         "chorus_plant" | "chorus_flower" => (104, 68, 110),
         "end_portal" | "end_gateway" => (12, 16, 28),
         "end_portal_frame" => (86, 124, 108),
 
         // Structures & Utility
-        "chest" | "trapped_chest" | "barrel" | "crafting_table" => (162, 118, 62),
+        "chest" | "trapped_chest" | "barrel" | "crafting_table" | "bookshelf" | "chiseled_bookshelf" | "lectern" | "composter" | "loom" | "cartography_table" | "fletching_table" => (162, 118, 62),
         "copper_chest" => (196, 114, 78),
         "ender_chest" => (36, 54, 58),
         "spawner" | "mob_spawner" => (42, 64, 88),
         "brick_block" | "bricks" => (154, 92, 76),
-        "stonebrick" | "stone_bricks" => (122, 122, 122),
-        "prismarine" | "dark_prismarine" | "sea_lantern" => (96, 162, 152),
-        "hay_block" => (196, 164, 52),
+        "stonebrick" | "stone_bricks" | "mossy_stone_bricks" | "cracked_stone_bricks" => (122, 122, 122),
+        "prismarine" | "prismarine_bricks" | "dark_prismarine" | "sea_lantern" => (96, 162, 152),
         "torch" | "lantern" | "soul_lantern" => (244, 202, 86),
+        "tnt" => (208, 62, 48),
+        "beacon" => (116, 228, 224),
 
-        // Keyword fallbacks for dyed / variant / addon blocks
+        // Keyword fallbacks for dyed / variant / slab / stairs / addon blocks
         _ => {
             if short.contains("water") || short.contains("kelp") || short.contains("seagrass") {
                 (48, 108, 212)
@@ -124,31 +153,79 @@ pub fn block_rgb(name: &str) -> (u8, u8, u8) {
                     (82, 162, 132)
                 } else if short.contains("weathered") {
                     (108, 154, 108)
+                } else if short.contains("exposed") {
+                    (156, 126, 104)
                 } else {
                     (192, 108, 78)
                 }
-            } else if short.contains("wood") || short.contains("plank") || short.contains("log") || short.contains("fence") || short.contains("stairs") {
+            } else if short.contains("cherry") {
+                (224, 174, 168)
+            } else if short.contains("pale_oak") {
+                (212, 205, 197)
+            } else if short.contains("crimson") {
+                (144, 42, 54)
+            } else if short.contains("warped") {
+                (38, 134, 126)
+            } else if short.contains("spruce") {
+                (114, 84, 48)
+            } else if short.contains("birch") {
+                (204, 190, 140)
+            } else if short.contains("dark_oak") {
+                (76, 52, 26)
+            } else if short.contains("acacia") {
+                (168, 92, 54)
+            } else if short.contains("mangrove") {
+                (122, 58, 52)
+            } else if short.contains("bamboo") {
+                (186, 168, 86)
+            } else if short.contains("wood") || short.contains("plank") || short.contains("log") || short.contains("oak") || short.contains("fence") || short.contains("door") || short.contains("trapdoor") {
                 (152, 122, 78)
+            } else if short.contains("red_sand") {
+                (190, 102, 33)
             } else if short.contains("sand") {
                 (218, 206, 160)
-            } else if short.contains("snow") || short.contains("white_") {
-                (236, 240, 242)
-            } else if short.contains("red_") {
-                (176, 48, 42)
-            } else if short.contains("blue_") || short.contains("cyan_") {
-                (58, 110, 178)
-            } else if short.contains("green_") || short.contains("lime_") {
-                (94, 148, 52)
+            } else if short.contains("quartz") || short.contains("snow") || short.contains("white_") {
+                (234, 238, 240)
+            } else if short.contains("orange_") {
+                (224, 124, 42)
+            } else if short.contains("magenta_") {
+                (188, 78, 176)
+            } else if short.contains("light_blue_") {
+                (96, 172, 224)
             } else if short.contains("yellow_") || short.contains("gold") {
-                (224, 194, 58)
-            } else if short.contains("purple_") || short.contains("magenta_") {
-                (142, 68, 172)
+                (232, 204, 58)
+            } else if short.contains("lime_") {
+                (122, 196, 46)
             } else if short.contains("pink_") {
-                (232, 146, 176)
-            } else if short.contains("black_") || short.contains("deepslate") {
+                (234, 144, 174)
+            } else if short.contains("light_gray_") || short.contains("silver_") {
+                (156, 156, 152)
+            } else if short.contains("gray_") {
+                (86, 90, 94)
+            } else if short.contains("cyan_") {
+                (42, 144, 156)
+            } else if short.contains("purple_") {
+                (136, 58, 178)
+            } else if short.contains("blue_") {
+                (56, 84, 178)
+            } else if short.contains("brown_") {
+                (122, 82, 52)
+            } else if short.contains("green_") {
+                (84, 126, 46)
+            } else if short.contains("red_") || short.contains("brick") {
+                (168, 56, 48)
+            } else if short.contains("black_") || short.contains("deepslate") || short.contains("blackstone") {
                 (56, 56, 62)
+            } else if short.contains("prismarine") {
+                (96, 162, 152)
+            } else if short.contains("purpur") {
+                (170, 126, 170)
             } else if short.contains("glass") {
                 (178, 204, 214)
+            } else if short.contains("terracotta") {
+                (152, 94, 67)
+            } else if short.contains("stone") || short.contains("cobble") || short.contains("tuff") {
+                (124, 124, 126)
             } else {
                 (132, 132, 132)
             }

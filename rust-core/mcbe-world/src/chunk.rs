@@ -13,6 +13,10 @@ pub struct BlockState {
     pub is_lava: bool,
     pub is_transparent: bool,
     pub is_foliage: bool,
+    /// Non-solid small surface clutter (grass tufts, flowers, ferns, leaf litter, torches, vines, rails, etc.)
+    /// skipped in top-down surface projection so plains/forests don't appear speckled/fragmented.
+    pub is_clutter: bool,
+    pub is_snow_layer: bool,
 }
 
 impl BlockState {
@@ -37,24 +41,119 @@ impl BlockState {
                 | "bubble_column"
                 | "kelp"
                 | "seagrass"
+                | "tall_seagrass"
                 | "sea_pickle"
-        );
+                | "coral"
+                | "coral_fan"
+                | "coral_fan_dead"
+                | "coral_fan_hang"
+                | "coral_fan_hang2"
+                | "coral_fan_hang3"
+        ) || ((short.ends_with("_coral") || short.ends_with("_coral_fan"))
+            && !short.ends_with("_coral_block"));
         let is_lava = matches!(short, "lava" | "flowing_lava");
+        let is_snow_layer = short == "snow_layer";
+        let is_clutter = matches!(
+            short,
+            "short_grass"
+                | "tall_grass"
+                | "tallgrass"
+                | "fern"
+                | "large_fern"
+                | "double_plant"
+                | "deadbush"
+                | "dead_bush"
+                | "bush"
+                | "firefly_bush"
+                | "short_dry_grass"
+                | "tall_dry_grass"
+                | "wildflowers"
+                | "pink_petals"
+                | "leaf_litter"
+                | "cactus_flower"
+                | "sweet_berry_bush"
+                | "bamboo_sapling"
+                | "hanging_roots"
+                | "pale_hanging_moss"
+                | "glow_lichen"
+                | "vine"
+                | "twisting_vines"
+                | "weeping_vines"
+                | "cave_vines"
+                | "cave_vines_body_with_berries"
+                | "cave_vines_head_with_berries"
+                | "spore_blossom"
+                | "small_dripleaf_block"
+                | "crimson_roots"
+                | "warped_roots"
+                | "nether_sprouts"
+                | "crimson_fungus"
+                | "warped_fungus"
+                | "brown_mushroom"
+                | "red_mushroom"
+                | "yellow_flower"
+                | "red_flower"
+                | "dandelion"
+                | "poppy"
+                | "blue_orchid"
+                | "allium"
+                | "azure_bluet"
+                | "red_tulip"
+                | "orange_tulip"
+                | "white_tulip"
+                | "pink_tulip"
+                | "oxeye_daisy"
+                | "cornflower"
+                | "lily_of_the_valley"
+                | "wither_rose"
+                | "torchflower"
+                | "pitcher_plant"
+                | "sunflower"
+                | "lilac"
+                | "rose_bush"
+                | "peony"
+                | "open_eyeblossom"
+                | "closed_eyeblossom"
+                | "sapling"
+                | "torch"
+                | "wall_torch"
+                | "soul_torch"
+                | "redstone_torch"
+                | "unlit_redstone_torch"
+                | "copper_torch"
+                | "redstone_wire"
+                | "rail"
+                | "lever"
+                | "tripwire"
+                | "tripwire_hook"
+                | "string"
+                | "web"
+                | "cobweb"
+                | "ladder"
+                | "flower_pot"
+                | "candle"
+                | "standing_banner"
+                | "wall_banner"
+                | "heavy_weighted_pressure_plate"
+                | "light_weighted_pressure_plate"
+                | "reeds"
+                | "sugar_cane"
+        ) || short.ends_with("_sapling")
+            || short.ends_with("_rail")
+            || short.ends_with("_button")
+            || short.ends_with("_sign")
+            || short.ends_with("_banner")
+            || short.ends_with("_candle")
+            || short.ends_with("_pressure_plate")
+            || short.ends_with("_tulip");
         let is_transparent = is_air
             || is_water
+            || is_clutter
+            || is_snow_layer
             || short.contains("glass")
             || short.ends_with("_leaves")
             || short == "leaves"
-            || short == "leaves2"
-            || short == "tallgrass"
-            || short == "short_grass"
-            || short == "fern"
-            || short == "torch"
-            || short == "snow_layer"
-            || short == "vine"
-            || short == "glow_lichen"
-            || short == "rail"
-            || short.ends_with("_rail");
+            || short == "leaves2";
         let is_foliage = short == "grass_block"
             || short == "grass"
             || short == "short_grass"
@@ -71,6 +170,8 @@ impl BlockState {
             is_lava,
             is_transparent,
             is_foliage,
+            is_clutter,
+            is_snow_layer,
         }
     }
 }
@@ -100,6 +201,10 @@ impl BlockLayer {
 
     pub fn is_all_air(&self) -> bool {
         self.palette.iter().all(|b| b.is_air)
+    }
+
+    pub fn is_all_skip(&self) -> bool {
+        self.palette.iter().all(|b| b.is_air || b.is_clutter)
     }
 }
 
@@ -542,7 +647,7 @@ impl ChunkSurfaceSummary {
                     let layer1 = sc.layers.get(1);
 
                     if !found_surface
-                        && layer0.is_all_air()
+                        && layer0.is_all_skip()
                         && layer1.map(|l| l.is_all_air()).unwrap_or(true)
                     {
                         continue;
@@ -571,21 +676,26 @@ impl ChunkSurfaceSummary {
                                     surface_y[col] = world_y as i16;
                                 }
                                 w_depth = w_depth.saturating_add(1);
-                                if !b0.is_water && !b0.is_air {
+                                if !b0.is_water && !b0.is_air && !b0.is_clutter {
                                     found_surface = true;
                                     water_depth[col] = w_depth;
                                     if !need_cave {
                                         break 'sc_loop;
                                     }
                                 }
-                            } else if !b0.is_air {
+                            } else if !b0.is_air && !b0.is_clutter {
                                 if in_water {
                                     water_depth[col] = w_depth;
                                     found_surface = true;
                                 } else {
                                     top_block[col] = b0.name.clone();
                                     is_foliage[col] = b0.is_foliage;
-                                    surface_y[col] = world_y as i16;
+                                    // Thin snow layers sit atop terrain without forming a real 1-block cliff
+                                    surface_y[col] = if b0.is_snow_layer {
+                                        (world_y - 1) as i16
+                                    } else {
+                                        world_y as i16
+                                    };
                                     found_surface = true;
                                 }
                                 if !need_cave {
@@ -593,7 +703,7 @@ impl ChunkSurfaceSummary {
                                 }
                             }
                         } else {
-                            if !b0.is_air && !b0.is_water {
+                            if !b0.is_air && !b0.is_water && !b0.is_clutter {
                                 saw_solid_below_surface = true;
                             } else if saw_solid_below_surface && (b0.is_air || b0.is_lava) {
                                 cave_y[col] = world_y as i16;

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use crate::coding::{build_internal_key, compare_internal_keys, ValueType};
 use crate::compression::CompressionType;
 use crate::error::{LevelDbError, Result};
-use crate::log::{read_log_records, LogWriter, WriteBatch, WriteOp};
+use crate::log::{read_log_records_tolerant, LogWriter, WriteBatch, WriteOp};
 use crate::manifest::{FileMeta, VersionEdit, VersionSet};
 use crate::table::{TableBuilder, TableReadCache, TableReader};
 
@@ -94,10 +94,8 @@ impl LevelDb {
             if raw.is_empty() {
                 continue;
             }
-            let records = match read_log_records(&raw) {
-                Ok(r) => r,
-                Err(_) => continue, // Gracefully tolerate truncated tail in dirty WAL
-            };
+            // Preserve all valid WAL records before any truncated/recycled tail
+            let records = read_log_records_tolerant(&raw);
             for rec in records {
                 let Ok((start_seq, ops)) = WriteBatch::decode(&rec) else {
                     continue;
@@ -213,7 +211,7 @@ impl LevelDb {
             };
         }
 
-        // 3. Levels >= 1 (sorted, non-overlapping within each level)
+        // 3. Levels >= 1 (sorted by InternalKey, non-overlapping except rare equal-user-key boundaries)
         for (&lvl, files) in &self.version_set.levels {
             if lvl == 0 {
                 continue;
@@ -221,9 +219,13 @@ impl LevelDb {
             let pos = files.partition_point(|m| {
                 m.largest_user_key().map(|lk| lk < key).unwrap_or(false)
             });
-            if pos < files.len() {
-                let meta = &files[pos];
-                if key >= meta.smallest_user_key()? && key <= meta.largest_user_key()? {
+            let mut idx = pos;
+            while idx < files.len() {
+                let meta = &files[idx];
+                if key < meta.smallest_user_key()? {
+                    break;
+                }
+                if key <= meta.largest_user_key()? {
                     if let Some(reader) = self.tables.get(&meta.file_number) {
                         if let Some((_, vt, val)) = reader.get(key, &self.read_cache)? {
                             return match vt {
@@ -233,6 +235,7 @@ impl LevelDb {
                         }
                     }
                 }
+                idx += 1;
             }
         }
 

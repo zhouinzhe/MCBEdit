@@ -26,9 +26,11 @@ import com.bedrockeditor.root.RootWorldMeta
 import com.bedrockeditor.storage.AppPreferences
 import com.bedrockeditor.storage.AppSettingsRepository
 import com.bedrockeditor.storage.BackupRecord
+import com.bedrockeditor.storage.MinecraftTextureRepository
 import com.bedrockeditor.storage.SandboxWorkspaceManager
 import com.bedrockeditor.storage.SandboxWorldEntry
 import com.bedrockeditor.storage.SeedMapMode
+import com.bedrockeditor.storage.TexturePackStatus
 import com.bedrockeditor.storage.TrashedWorldEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -84,6 +86,7 @@ data class AppUiState(
     val errorMessage: String? = null,
     val appPreferences: AppPreferences = AppPreferences(),
     val appSettingsReturnScreen: AppScreen = AppScreen.HOME,
+    val textureStatus: TexturePackStatus = TexturePackStatus(),
 
     // Home / Storage / Root / Recycle Bin state
     val targetPackages: List<String> = PathSecurityPolicy.DEFAULT_PACKAGES,
@@ -140,10 +143,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private val workspaceManager = SandboxWorkspaceManager(application)
     private val rootClient = RootBridgeClient(application)
     private val settingsRepo = AppSettingsRepository(application)
+    private val textureRepo = MinecraftTextureRepository(application)
 
     private val _state = MutableStateFlow(
         AppUiState(
             appPreferences = settingsRepo.settings.value,
+            textureStatus = textureRepo.status.value,
             showChunkGrid = settingsRepo.settings.value.defaultShowChunkGrid,
             showMarkers = settingsRepo.settings.value.defaultShowMarkers,
             showSeedPinsOnMap = settingsRepo.settings.value.defaultShowSeedLayer,
@@ -166,6 +171,59 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 tileBitmapCache.resize(prefs.tileCacheSize.coerceIn(128, 1024))
                 _state.update { it.copy(appPreferences = prefs) }
             }
+        }
+        viewModelScope.launch {
+            textureRepo.status.collect { texStatus ->
+                _state.update { it.copy(textureStatus = texStatus) }
+            }
+        }
+    }
+
+    fun getItemTexture(itemId: String): ImageBitmap? = textureRepo.getItemBitmap(itemId)
+
+    fun pullGameTexturesFromDevice() {
+        runBusy("正在从本机 Minecraft 安装包提取真实物品贴图...") {
+            val pkgs = _state.value.targetPackages
+            val rootApks = if (rootClient.isConnected) {
+                rootClient.resolvePackageApkPaths(pkgs).getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            val result = try {
+                textureRepo.extractFromInstalledMinecraft(pkgs, rootApks)
+            } catch (e: Throwable) {
+                // If non-root PackageManager didn't see custom packages and Root isn't connected yet,
+                // preserve zero-unwanted-su rule: report cleanly unless Root was already granted!
+                if (!rootClient.isConnected && _state.value.rootConnected) {
+                    val discovered = rootClient.resolvePackageApkPaths(pkgs).getOrDefault(emptyList())
+                    textureRepo.extractFromInstalledMinecraft(pkgs, discovered)
+                } else {
+                    throw e
+                }
+            }
+            _state.update {
+                it.copy(
+                    toastMessage = "已成功提取 ${result.textureCount} 张游戏内贴图（映射 ${result.mappedKeyCount} 个道具，来源：${result.sourceLabel}）"
+                )
+            }
+        }
+    }
+
+    fun importTexturePackArchive(uri: Uri, displayName: String?) {
+        runBusy("正在从材质包提取物品与方块贴图...") {
+            val result = textureRepo.extractFromArchiveUri(uri, displayName)
+            _state.update {
+                it.copy(
+                    toastMessage = "已导入 ${result.textureCount} 张贴图（映射 ${result.mappedKeyCount} 个道具）"
+                )
+            }
+        }
+    }
+
+    fun clearGameTextureCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            textureRepo.clearCache()
+            _state.update { it.copy(toastMessage = "已清空游戏贴图缓存") }
         }
     }
 

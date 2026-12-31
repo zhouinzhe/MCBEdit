@@ -124,8 +124,10 @@ pub struct ParsedChunkKey {
 /// Attempts to parse an arbitrary LevelDB key as a Bedrock chunk key.
 /// Carefully avoids misclassifying ASCII keys such as `~local_player`, `digp...`, `scoreboard`, etc.
 pub fn parse_chunk_key(key: &[u8]) -> Option<ParsedChunkKey> {
-    // Reject known ASCII-prefixed keys that happen to be 9/10/13/14 bytes long
-    if key.starts_with(b"~")
+    // Reject known ASCII keys that happen to be 9/10/13/14 bytes long.
+    // IMPORTANT: Never use a 1-byte prefix like `b"~"` (0x7E = 126), because that matches
+    // valid little-endian chunk X coordinates where `(cx & 0xFF) == 126` (cx = 126, -130, 382...).
+    if key == LOCAL_PLAYER_KEY
         || key.starts_with(b"digp")
         || key.starts_with(b"actor")
         || key.starts_with(b"player")
@@ -234,4 +236,28 @@ pub fn key_belongs_to_chunk(key: &[u8], cx: i32, cz: i32, dim: Dimension) -> boo
     // Also match digp actor digest keys for this chunk
     let expected_digp = digp_key(cx, cz, dim);
     key == expected_digp.as_slice()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_chunk_x_126_without_tilde_collision() {
+        let k1 = subchunk_key(126, 0, Dimension::Overworld, 4);
+        assert_eq!(k1[0], b'~');
+        let p1 = parse_chunk_key(&k1).expect("cx=126 subchunk must parse");
+        assert_eq!(p1.cx, 126);
+        assert_eq!(p1.cz, 0);
+        assert_eq!(p1.subchunk_y, Some(4));
+
+        let k2 = subchunk_key(-130, 5, Dimension::Overworld, -4);
+        assert_eq!(k2[0], b'~');
+        let p2 = parse_chunk_key(&k2).expect("cx=-130 subchunk must parse");
+        assert_eq!(p2.cx, -130);
+        assert_eq!(p2.cz, 5);
+        assert_eq!(p2.subchunk_y, Some(-4));
+
+        assert!(parse_chunk_key(LOCAL_PLAYER_KEY).is_none());
+    }
 }

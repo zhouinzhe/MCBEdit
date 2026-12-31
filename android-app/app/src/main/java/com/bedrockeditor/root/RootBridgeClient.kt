@@ -116,6 +116,12 @@ class RootBridgeClient(private val context: Context) {
         )
     }
 
+    suspend fun resolvePackageApkPaths(targetPackages: List<String>): Result<List<PackageApkInfo>> =
+        withService { svc ->
+            val raw = svc.resolvePackageApkPaths(targetPackages.toTypedArray())
+            json.decodeFromString(raw)
+        }
+
     private suspend fun <T> withService(block: (IWorldBridgeService) -> T): Result<T> {
         val svc = connect().getOrElse { return Result.failure(it) }
         return withContext(Dispatchers.IO) {

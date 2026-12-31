@@ -41,3 +41,9 @@ data class PreservedFileMeta(
     val fileMode: Int,
     val selinuxContext: String,
 )
+
+@Serializable
+data class PackageApkInfo(
+    val packageName: String,
+    val apkPaths: List<String> = emptyList(),
+)

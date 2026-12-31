@@ -155,21 +155,31 @@ impl TileRenderer {
             .flat_map(|dz| (0..chunks_per_side).map(move |dx| (dx, dz)))
             .collect();
 
-        // Parallel chunk decode; propagate any real I/O errors so we NEVER cache partially failed tiles!
-        let decoded_res: mcbe_world::Result<Vec<Option<ChunkSurfaceSummary>>> = coords
+        // Parallel chunk decode: isolate any single-chunk corruption so one broken chunk
+        // never blanks an entire 64/256/1024-chunk tile!
+        let summaries: Vec<Option<ChunkSurfaceSummary>> = coords
             .par_iter()
             .map(|&(dx, dz)| {
                 let cx = base_cx + dx;
                 let cz = base_cz + dz;
                 if let Some(idx) = generated_chunks {
                     if !idx.contains(&(cx, cz)) {
-                        return Ok(None);
+                        return None;
                     }
                 }
-                ChunkSurfaceSummary::decode_with_options(db, cx, cz, dim, sample_step, need_cave)
+                match ChunkSurfaceSummary::decode_with_options(
+                    db,
+                    cx,
+                    cz,
+                    dim,
+                    sample_step,
+                    need_cave,
+                ) {
+                    Ok(sum) => sum,
+                    Err(_) => None,
+                }
             })
             .collect();
-        let summaries = decoded_res?;
 
         let mut pixels = vec![0xFF12_161Eu32; TILE_SIZE_PX * TILE_SIZE_PX];
         let side_u = chunks_per_side as usize;
@@ -227,7 +237,7 @@ impl TileRenderer {
                                 h
                             };
 
-                            let rgb = compute_column_rgb(sum, col, dim, opts.layer, h_n, h_w);
+                            let rgb = compute_column_rgb(sum, col, dim, opts.layer, lod, h_n, h_w);
                             let mut color = rgb_to_argb(rgb);
                             if is_slime {
                                 color = blend_argb(color, 0x522E_E85A);
@@ -301,12 +311,17 @@ fn compute_column_rgb(
     col: usize,
     dim: Dimension,
     layer: RenderLayer,
+    lod: u8,
     h_n: i16,
     h_w: i16,
 ) -> (u8, u8, u8) {
     match layer {
         RenderLayer::Surface => {
-            let mut base_rgb = palette::block_rgb(&sum.top_block[col]);
+            let block_name = &sum.top_block[col];
+            if block_name == "minecraft:air" || block_name == "air" {
+                return (18, 22, 31);
+            }
+            let mut base_rgb = palette::block_rgb(block_name);
             if sum.is_water[col] {
                 let d = sum.water_depth[col];
                 if d <= 2 {
@@ -326,7 +341,12 @@ fn compute_column_rgb(
                 }
                 let h = sum.surface_y[col];
                 let slope = ((h - h_n) + (h - h_w)) as f32;
-                let shade = (1.0 + (slope * 0.065).clamp(-0.30, 0.28)) as f32;
+                let slope_k = match lod {
+                    0 => 0.058,
+                    1 => 0.036,
+                    _ => 0.022,
+                };
+                let shade = 1.0 + (slope * slope_k).clamp(-0.28, 0.25);
                 base_rgb = scale_rgb(base_rgb, shade);
             }
             base_rgb

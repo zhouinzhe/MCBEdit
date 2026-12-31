@@ -78,6 +78,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val openTexturePackLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val name = queryDisplayName(uri)
+            vm.importTexturePackArchive(uri, name)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -130,6 +139,12 @@ class MainActivity : ComponentActivity() {
                     exportMcworldLauncher.launch("$safeName.mcworld")
                 }
 
+                val triggerImportTexturePack: () -> Unit = {
+                    openTexturePackLauncher.launch(
+                        arrayOf("application/zip", "application/vnd.android.package-archive", "application/octet-stream", "*/*")
+                    )
+                }
+
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
@@ -152,11 +167,19 @@ class MainActivity : ComponentActivity() {
                                 vm = vm,
                                 onExportMcworld = triggerExport,
                             )
-                            AppScreen.INVENTORY -> InventoryEditorScreen(state = state, vm = vm)
+                            AppScreen.INVENTORY -> InventoryEditorScreen(
+                                state = state,
+                                vm = vm,
+                                onImportTexturePack = triggerImportTexturePack,
+                            )
                             AppScreen.WORLD_SETTINGS -> WorldSettingsScreen(state = state, vm = vm)
                             AppScreen.NBT_TREE -> NbtTreeEditorScreen(state = state, vm = vm)
                             AppScreen.SEED_FINDER -> SeedFinderScreen(state = state, vm = vm)
-                            AppScreen.APP_SETTINGS -> AppSettingsScreen(state = state, vm = vm)
+                            AppScreen.APP_SETTINGS -> AppSettingsScreen(
+                                state = state,
+                                vm = vm,
+                                onImportTexturePack = triggerImportTexturePack,
+                            )
                         }
 
                         SnackbarHost(

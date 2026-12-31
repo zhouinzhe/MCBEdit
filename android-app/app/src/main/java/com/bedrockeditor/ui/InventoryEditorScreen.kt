@@ -2,6 +2,7 @@ package com.bedrockeditor.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,9 +32,14 @@ import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
@@ -59,6 +66,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,14 +74,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bedrockeditor.bridge.EnchantmentItem
+import com.bedrockeditor.bridge.ItemCatalogEntry
 import com.bedrockeditor.bridge.ItemSlot
 import com.bedrockeditor.bridge.NativeWorldBridge
 import com.bedrockeditor.bridge.PlayerProfile
@@ -98,11 +113,27 @@ private fun normalizeSlots(slots: List<ItemSlot>, fixedSize: Int): List<ItemSlot
     }
 }
 
+private val ITEM_CATEGORY_TABS = listOf(
+    "all" to "全部",
+    "weapon" to "武器",
+    "tool" to "工具",
+    "armor" to "装备",
+    "food" to "食物药水",
+    "resource" to "材料唱片",
+    "block" to "建筑方块",
+    "nature" to "自然矿石",
+    "decoration" to "容器装饰",
+    "redstone" to "红石交通",
+    "spawn_egg" to "刷怪蛋",
+    "technical" to "技术命令",
+)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun InventoryEditorScreen(
     state: AppUiState,
     vm: EditorViewModel,
+    onImportTexturePack: () -> Unit = {},
 ) {
     val profile = state.selectedPlayer
     if (profile == null) {
@@ -138,12 +169,19 @@ fun InventoryEditorScreen(
     var activeTab by remember { mutableIntStateOf(0) }
     var editingSlot by remember { mutableStateOf<Pair<SlotContainerKind, Int>?>(null) }
     var showPlayerPicker by remember { mutableStateOf(false) }
+    var showTextureSheet by remember { mutableStateOf(false) }
+    var dismissTexturePrompt by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var onlyNonEmpty by remember { mutableStateOf(false) }
     val showDangerWarnings = state.appPreferences.showDangerWarnings
+    val textureRev = state.textureStatus.revision
+    val textureLookup: (String) -> ImageBitmap? = remember(textureRev) {
+        { id -> vm.getItemTexture(id) }
+    }
 
     BackHandler {
         when {
+            showTextureSheet -> showTextureSheet = false
             showPlayerPicker -> showPlayerPicker = false
             editingSlot != null -> editingSlot = null
             else -> vm.navigateTo(AppScreen.WORKBENCH)
@@ -181,6 +219,17 @@ fun InventoryEditorScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showTextureSheet = true }) {
+                        Icon(
+                            Icons.Default.Image,
+                            contentDescription = "游戏内贴图管理",
+                            tint = if (state.textureStatus.textureCount > 0) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
                     IconButton(
                         onClick = { vm.openNbtTree("player", draft.key, "${draft.key} NBT") },
                     ) {
@@ -238,6 +287,50 @@ fun InventoryEditorScreen(
                     .padding(horizontal = 12.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (state.textureStatus.textureCount == 0 && !dismissTexturePrompt && activeTab != 3) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    Icons.Default.Image,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    "拉取游戏内贴图后可显示真实 MC 物品图标",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                )
+                            }
+                            TextButton(onClick = { vm.pullGameTexturesFromDevice() }) {
+                                Text("一键拉取")
+                            }
+                            IconButton(
+                                onClick = { dismissTexturePrompt = true },
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "隐藏", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+
                 when (activeTab) {
                     0 -> {
                         val occupied = draft.inventory.count { !it.isEmpty }
@@ -265,6 +358,8 @@ fun InventoryEditorScreen(
                                 columns = 3,
                                 highlightBorder = MaterialTheme.colorScheme.primary,
                                 catalogLookup = { id -> catalogMap[id]?.zhName },
+                                textureRevision = textureRev,
+                                textureLookup = textureLookup,
                                 onClickSlot = { slotIndex -> editingSlot = SlotContainerKind.INVENTORY to slotIndex },
                             )
                         }
@@ -284,6 +379,8 @@ fun InventoryEditorScreen(
                                 columns = 3,
                                 highlightBorder = MaterialTheme.colorScheme.outline,
                                 catalogLookup = { id -> catalogMap[id]?.zhName },
+                                textureRevision = textureRev,
+                                textureLookup = textureLookup,
                                 onClickSlot = { slotIndex -> editingSlot = SlotContainerKind.INVENTORY to slotIndex },
                             )
                         }
@@ -302,6 +399,8 @@ fun InventoryEditorScreen(
                             highlightBorder = MaterialTheme.colorScheme.secondary,
                             slotLabelOverride = { slotIdx -> armorLabels.getOrElse(slotIdx) { "护甲 $slotIdx" } },
                             catalogLookup = { id -> catalogMap[id]?.zhName },
+                            textureRevision = textureRev,
+                            textureLookup = textureLookup,
                             onClickSlot = { slotIdx -> editingSlot = SlotContainerKind.ARMOR to slotIdx },
                         )
 
@@ -318,6 +417,8 @@ fun InventoryEditorScreen(
                             highlightBorder = MaterialTheme.colorScheme.tertiary,
                             slotLabelOverride = { "副手槽位" },
                             catalogLookup = { id -> catalogMap[id]?.zhName },
+                            textureRevision = textureRev,
+                            textureLookup = textureLookup,
                             onClickSlot = { slotIdx -> editingSlot = SlotContainerKind.OFFHAND to slotIdx },
                         )
                     }
@@ -340,6 +441,8 @@ fun InventoryEditorScreen(
                                 columns = 3,
                                 highlightBorder = MaterialTheme.colorScheme.tertiary,
                                 catalogLookup = { id -> catalogMap[id]?.zhName },
+                                textureRevision = textureRev,
+                                textureLookup = textureLookup,
                                 onClickSlot = { slotIdx -> editingSlot = SlotContainerKind.ENDER_CHEST to slotIdx },
                             )
                         }
@@ -354,6 +457,70 @@ fun InventoryEditorScreen(
                     }
                 }
                 Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+
+    // Quick Texture Pack Manager Sheet
+    if (showTextureSheet) {
+        ModalBottomSheet(onDismissRequest = { showTextureSheet = false }) {
+            val tex = state.textureStatus
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    "游戏内物品贴图资源",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = if (tex.textureCount > 0) {
+                        "当前已缓存 ${tex.textureCount} 张真实贴图（已映射 ${tex.mappedKeyCount} 个物品/方块）\n来源：${tex.sourceLabel}"
+                    } else {
+                        "支持从本机已安装的 Minecraft 基岩版 APK（含 Split 分包）直接提取真实 16×16 贴图，也可手动导入任意 .mcpack / .zip 材质包。所有贴图提取均在非特权沙盒完成。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Button(
+                    onClick = {
+                        showTextureSheet = false
+                        vm.pullGameTexturesFromDevice()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (tex.textureCount > 0) "从本机 Minecraft 重新拉取贴图" else "从本机 Minecraft 一键拉取贴图")
+                }
+                FilledTonalButton(
+                    onClick = {
+                        showTextureSheet = false
+                        onImportTexturePack()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("从文件导入材质包 (.mcpack / .zip / .apk)")
+                }
+                if (tex.textureCount > 0) {
+                    OutlinedButton(
+                        onClick = {
+                            showTextureSheet = false
+                            vm.clearGameTextureCache()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("清空本地贴图缓存")
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
             }
         }
     }
@@ -386,6 +553,12 @@ fun InventoryEditorScreen(
         ItemSlotEditorDialog(
             initialSlot = currentSlot.copy(slot = index),
             showDangerWarnings = showDangerWarnings,
+            defaultStrictLegalEnchants = state.appPreferences.strictLegalEnchantments,
+            onToggleDefaultStrictLegal = { enabled ->
+                vm.updateAppPreferences { it.copy(strictLegalEnchantments = enabled) }
+            },
+            textureRevision = textureRev,
+            textureLookup = textureLookup,
             onDismiss = { editingSlot = null },
             onApply = { updatedSlot ->
                 val fixed = updatedSlot.copy(slot = index)
@@ -406,6 +579,65 @@ fun InventoryEditorScreen(
                 editingSlot = null
             },
         )
+    }
+}
+
+/**
+ * Crisp pixel-art Minecraft item/block texture renderer using FilterQuality.None,
+ * with a clean Material 3 fallback glyph badge before game textures are extracted.
+ */
+@Composable
+internal fun MinecraftItemIcon(
+    itemId: String,
+    textureRevision: Long,
+    textureLookup: (String) -> ImageBitmap?,
+    size: Dp = 32.dp,
+    modifier: Modifier = Modifier,
+) {
+    val bitmap = remember(itemId, textureRevision) {
+        if (itemId.isBlank()) null else textureLookup(itemId)
+    }
+    if (bitmap != null) {
+        Canvas(
+            modifier = modifier
+                .size(size)
+                .clip(RoundedCornerShape(6.dp)),
+        ) {
+            drawImage(
+                image = bitmap,
+                srcOffset = IntOffset.Zero,
+                srcSize = IntSize(bitmap.width, bitmap.height),
+                dstOffset = IntOffset.Zero,
+                dstSize = IntSize(this.size.width.roundToInt(), this.size.height.roundToInt()),
+                filterQuality = FilterQuality.None,
+            )
+        }
+    } else if (itemId.isNotBlank()) {
+        val short = itemId.removePrefix("minecraft:")
+        val hash = short.hashCode()
+        val accent = Color(
+            red = 0.25f + (((hash ushr 16) and 0xFF) / 255f) * 0.55f,
+            green = 0.25f + (((hash ushr 8) and 0xFF) / 255f) * 0.55f,
+            blue = 0.25f + ((hash and 0xFF) / 255f) * 0.55f,
+            alpha = 0.28f,
+        )
+        Surface(
+            shape = RoundedCornerShape(7.dp),
+            color = accent,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = modifier.size(size),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = short.take(2).uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 
@@ -660,7 +892,7 @@ private fun filterSlots(
     slots: List<ItemSlot>,
     query: String,
     onlyNonEmpty: Boolean,
-    catalogMap: Map<String, com.bedrockeditor.bridge.ItemCatalogEntry>,
+    catalogMap: Map<String, ItemCatalogEntry>,
 ): List<ItemSlot> {
     val q = query.trim()
     return slots.filter { item ->
@@ -688,7 +920,7 @@ private fun InventoryFilterToolbar(
         OutlinedTextField(
             value = query,
             onValueChange = onQueryChange,
-            placeholder = { Text("筛选物品名称 / ID", maxLines = 1) },
+            placeholder = { Text("筛选背包已有物品名称 / ID", maxLines = 1) },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
             trailingIcon = {
                 if (query.isNotEmpty()) {
@@ -762,10 +994,8 @@ private fun EmptyFilterHint(text: String) {
 }
 
 /**
- * Clean non-overlapping 3-row Column SlotCard layout:
- * - Top row: slot label + enchantment / unbreakable indicator
- * - Middle row: clean item display name (formatting codes stripped, max 2 lines)
- * - Bottom row: nested container / durability tag + crisp stack count pill
+ * Clean non-overlapping SlotCard layout showcasing crisp in-game Minecraft textures
+ * alongside slot index, enchantment indicator, Chinese item name, and stack count pill.
  */
 @Composable
 private fun SlotGrid(
@@ -774,6 +1004,8 @@ private fun SlotGrid(
     highlightBorder: Color,
     slotLabelOverride: ((Int) -> String)? = null,
     catalogLookup: (String) -> String?,
+    textureRevision: Long,
+    textureLookup: (String) -> ImageBitmap?,
     onClickSlot: (Int) -> Unit,
 ) {
     val rows = slots.chunked(columns)
@@ -802,13 +1034,13 @@ private fun SlotGrid(
                         border = BorderStroke(if (isEnch) 1.5.dp else 1.dp, border),
                         modifier = Modifier
                             .weight(1f)
-                            .height(102.dp)
+                            .height(114.dp)
                             .clickable { onClickSlot(item.slot) },
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                .padding(horizontal = 7.dp, vertical = 5.dp),
                             verticalArrangement = Arrangement.SpaceBetween,
                         ) {
                             // Top row: Slot tag + Enchant/Unbreakable badge
@@ -849,12 +1081,13 @@ private fun SlotGrid(
                                 }
                             }
 
-                            // Middle row: Centered item title (never overlaps top or bottom!)
-                            Box(
+                            // Middle section: Crisp game texture icon + item title
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f),
-                                contentAlignment = Alignment.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
                             ) {
                                 if (item.isEmpty) {
                                     Text(
@@ -869,13 +1102,20 @@ private fun SlotGrid(
                                     val displayLabel = cleanCustom
                                         ?: catalogLookup(item.name)
                                         ?: item.name.removePrefix("minecraft:").replace('_', ' ')
+                                    MinecraftItemIcon(
+                                        itemId = item.name,
+                                        textureRevision = textureRevision,
+                                        textureLookup = textureLookup,
+                                        size = 32.dp,
+                                    )
+                                    Spacer(Modifier.height(3.dp))
                                     Text(
                                         text = displayLabel,
                                         style = MaterialTheme.typography.labelMedium,
-                                        fontSize = 12.sp,
-                                        lineHeight = 15.sp,
+                                        fontSize = 11.sp,
+                                        lineHeight = 13.sp,
                                         fontWeight = FontWeight.Medium,
-                                        maxLines = 2,
+                                        maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         textAlign = TextAlign.Center,
                                         color = if (cleanCustom != null) {
@@ -1078,6 +1318,10 @@ private fun PlayerStatsForm(
 private fun ItemSlotEditorDialog(
     initialSlot: ItemSlot,
     showDangerWarnings: Boolean,
+    defaultStrictLegalEnchants: Boolean,
+    onToggleDefaultStrictLegal: (Boolean) -> Unit,
+    textureRevision: Long,
+    textureLookup: (String) -> ImageBitmap?,
     onDismiss: () -> Unit,
     onApply: (ItemSlot) -> Unit,
 ) {
@@ -1094,6 +1338,7 @@ private fun ItemSlotEditorDialog(
     var showEnchantPicker by remember { mutableStateOf(false) }
     var editingNestedIdx by remember { mutableStateOf<Int?>(null) }
 
+    val catalogSize = remember { NativeWorldBridge.itemCatalog.size }
     val enchMap = remember { NativeWorldBridge.enchantmentCatalog.associateBy { it.id } }
     val parsedCount = countText.trim().toIntOrNull() ?: 1
     val parsedDamage = damageText.trim().toIntOrNull() ?: 0
@@ -1105,7 +1350,22 @@ private fun ItemSlotEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("编辑物品槽 #${initialSlot.slot}") },
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (name.isNotBlank()) {
+                    MinecraftItemIcon(
+                        itemId = name,
+                        textureRevision = textureRevision,
+                        textureLookup = textureLookup,
+                        size = 34.dp,
+                    )
+                }
+                Text("编辑物品槽 #${initialSlot.slot}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        },
         text = {
             Column(
                 modifier = Modifier
@@ -1122,9 +1382,18 @@ private fun ItemSlotEditorDialog(
                         modifier = Modifier.weight(1f),
                     )
                     IconButton(onClick = { showCatalogPicker = true }) {
-                        Icon(Icons.Default.Search, contentDescription = "搜索物品目录")
+                        Icon(Icons.Default.Search, contentDescription = "搜索全部道具目录")
                     }
                 }
+                FilledTonalButton(
+                    onClick = { showCatalogPicker = true },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Default.GridView, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("从基岩版全道具库选择（共 $catalogSize 种）")
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = countText,
@@ -1214,16 +1483,37 @@ private fun ItemSlotEditorDialog(
                 }
                 enchantments.forEachIndexed { idx, ench ->
                     val def = enchMap[ench.id]
+                    val isLegal = name.isBlank() || EnchantmentRules.isEnchantmentLegalFor(name, ench.id)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            "${def?.zhName ?: "ID:${ench.id}"} Lv.${ench.level}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFC084FC),
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                "${def?.zhName ?: "ID:${ench.id}"} Lv.${ench.level}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFC084FC),
+                            )
+                            if (!isLegal) {
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = Color(0xFF78350F).copy(alpha = 0.25f),
+                                ) {
+                                    Text(
+                                        "跨类型",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 10.sp,
+                                        color = Color(0xFFF59E0B),
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                    )
+                                }
+                            }
+                        }
                         IconButton(
                             onClick = { enchantments = enchantments.filterIndexed { i, _ -> i != idx } },
                             modifier = Modifier.size(28.dp),
@@ -1258,11 +1548,26 @@ private fun ItemSlotEditorDialog(
                                 .clickable { editingNestedIdx = idx }
                                 .padding(vertical = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                "#${child.slot} ${child.name.removePrefix("minecraft:")} ×${child.count}",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                MinecraftItemIcon(
+                                    itemId = child.name,
+                                    textureRevision = textureRevision,
+                                    textureLookup = textureLookup,
+                                    size = 22.dp,
+                                )
+                                Text(
+                                    "#${child.slot} ${child.name.removePrefix("minecraft:")} ×${child.count}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                             Text("编辑", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         }
                     }
@@ -1306,9 +1611,16 @@ private fun ItemSlotEditorDialog(
 
     if (showCatalogPicker) {
         ItemCatalogPickerDialog(
+            textureRevision = textureRevision,
+            textureLookup = textureLookup,
             onSelect = { entry ->
                 name = entry.id
                 countText = entry.maxStack.toString()
+                showCatalogPicker = false
+            },
+            onSelectCustomId = { customId ->
+                name = customId
+                countText = "1"
                 showCatalogPicker = false
             },
             onDismiss = { showCatalogPicker = false },
@@ -1317,9 +1629,18 @@ private fun ItemSlotEditorDialog(
 
     if (showEnchantPicker) {
         AddEnchantmentDialog(
+            itemId = name,
+            existingEnchantments = enchantments,
             showDangerWarnings = showDangerWarnings,
-            onAdd = { id, lvl ->
-                enchantments = enchantments.filterNot { it.id == id } + EnchantmentItem(id, lvl)
+            initialStrictLegal = defaultStrictLegalEnchants,
+            onStrictLegalToggled = onToggleDefaultStrictLegal,
+            onAdd = { id, lvl, replaceConflicts ->
+                val toRemove = if (replaceConflicts) {
+                    EnchantmentRules.findConflicts(id, enchantments.map { it.id }.toSet()) + id
+                } else {
+                    setOf(id)
+                }
+                enchantments = enchantments.filterNot { it.id in toRemove } + EnchantmentItem(id, lvl)
                 showEnchantPicker = false
             },
             onDismiss = { showEnchantPicker = false },
@@ -1332,6 +1653,10 @@ private fun ItemSlotEditorDialog(
             ItemSlotEditorDialog(
                 initialSlot = child,
                 showDangerWarnings = showDangerWarnings,
+                defaultStrictLegalEnchants = defaultStrictLegalEnchants,
+                onToggleDefaultStrictLegal = onToggleDefaultStrictLegal,
+                textureRevision = textureRevision,
+                textureLookup = textureLookup,
                 onDismiss = { editingNestedIdx = null },
                 onApply = { updated ->
                     nestedItems = nestedItems.toMutableList().also { it[nIdx] = updated }.filterNot { it.isEmpty }
@@ -1344,48 +1669,128 @@ private fun ItemSlotEditorDialog(
 
 @Composable
 private fun ItemCatalogPickerDialog(
-    onSelect: (com.bedrockeditor.bridge.ItemCatalogEntry) -> Unit,
+    textureRevision: Long,
+    textureLookup: (String) -> ImageBitmap?,
+    onSelect: (ItemCatalogEntry) -> Unit,
+    onSelectCustomId: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("all") }
     val allItems = remember { NativeWorldBridge.itemCatalog }
-    val filtered = remember(query) {
-        if (query.isBlank()) allItems
-        else allItems.filter {
-            it.zhName.contains(query, ignoreCase = true) ||
-                it.enName.contains(query, ignoreCase = true) ||
-                it.id.contains(query, ignoreCase = true)
+    val filtered = remember(query, selectedCategory) {
+        val q = query.trim()
+        allItems.filter { item ->
+            val catOk = selectedCategory == "all" || item.category == selectedCategory
+            if (!catOk) return@filter false
+            if (q.isEmpty()) return@filter true
+            item.zhName.contains(q, ignoreCase = true) ||
+                item.enName.contains(q, ignoreCase = true) ||
+                item.id.contains(q, ignoreCase = true)
         }
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("选择基岩版物品 (1.21–26.x)") },
+        title = {
+            Column {
+                Text("选择基岩版道具 (1.21–26.x)", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "显示 ${filtered.size} / ${allItems.size} 种道具",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
                     label = { Text("搜索中文 / 英文 / ID") },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "清除", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
-                    items(filtered, key = { it.id }) { item ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelect(item) }
-                                .padding(vertical = 8.dp),
-                        ) {
-                            Text(item.zhName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                            Text(
-                                "${item.id} · ${item.enName}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    items(ITEM_CATEGORY_TABS, key = { it.first }) { (catId, catLabel) ->
+                        FilterChip(
+                            selected = selectedCategory == catId,
+                            onClick = { selectedCategory = catId },
+                            label = { Text(catLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                        )
+                    }
+                }
+
+                if (filtered.isEmpty()) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "目录中未匹配到「$query」",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (query.trim().isNotEmpty()) {
+                            val normalizedId = query.trim().let { if (":" in it) it else "minecraft:$it" }
+                            FilledTonalButton(onClick = { onSelectCustomId(normalizedId) }) {
+                                Text("直接使用自定义 ID：$normalizedId")
+                            }
                         }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                    }
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 340.dp)) {
+                        items(filtered, key = { it.id }) { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelect(item) }
+                                    .padding(vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                MinecraftItemIcon(
+                                    itemId = item.id,
+                                    textureRevision = textureRevision,
+                                    textureLookup = textureLookup,
+                                    size = 32.dp,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        item.zhName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        "${item.id} · ${item.enName}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Text(
+                                    "×${item.maxStack}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+                        }
                     }
                 }
             }
@@ -1397,32 +1802,111 @@ private fun ItemCatalogPickerDialog(
 
 @Composable
 private fun AddEnchantmentDialog(
+    itemId: String,
+    existingEnchantments: List<EnchantmentItem>,
     showDangerWarnings: Boolean,
-    onAdd: (Int, Int) -> Unit,
+    initialStrictLegal: Boolean,
+    onStrictLegalToggled: (Boolean) -> Unit,
+    onAdd: (id: Int, level: Int, replaceConflicts: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val defs = remember { NativeWorldBridge.enchantmentCatalog }
+    val defsMap = remember(defs) { defs.associateBy { it.id } }
+    val existingIds = remember(existingEnchantments) { existingEnchantments.map { it.id }.toSet() }
+    val itemCatLabel = remember(itemId) { EnchantmentRules.itemCategoryLabel(itemId) }
+
+    var strictLegal by remember(initialStrictLegal) { mutableStateOf(initialStrictLegal) }
     var search by remember { mutableStateOf("") }
-    var selectedId by remember { mutableIntStateOf(defs.first().id) }
-    var levelText by remember { mutableStateOf("5") }
 
-    val selectedDef = remember(selectedId) { defs.firstOrNull { it.id == selectedId } }
-    val parsedLevel = levelText.trim().toIntOrNull() ?: 1
+    val availableDefs = remember(defs, itemId, strictLegal) {
+        if (!strictLegal) {
+            defs
+        } else {
+            defs.filter { EnchantmentRules.isEnchantmentLegalFor(itemId, it.id) }
+        }
+    }
 
-    val filtered = remember(search) {
-        if (search.isBlank()) defs
-        else defs.filter {
+    val filtered = remember(availableDefs, search) {
+        if (search.isBlank()) availableDefs
+        else availableDefs.filter {
             it.zhName.contains(search, ignoreCase = true) ||
                 it.key.contains(search, ignoreCase = true) ||
                 it.id.toString() == search.trim()
         }
     }
 
+    var selectedId by remember { mutableIntStateOf(availableDefs.firstOrNull()?.id ?: defs.first().id) }
+    var levelText by remember {
+        mutableStateOf((availableDefs.firstOrNull()?.maxVanillaLevel ?: 5).toString())
+    }
+
+    // Keep selectedId valid whenever toggling Legal Mode changes availableDefs
+    LaunchedEffect(availableDefs) {
+        if (availableDefs.isNotEmpty() && availableDefs.none { it.id == selectedId }) {
+            val first = availableDefs.first()
+            selectedId = first.id
+            levelText = first.maxVanillaLevel.toString()
+        }
+    }
+
+    val selectedDef = remember(selectedId, defsMap) { defsMap[selectedId] }
+    val parsedLevel = levelText.trim().toIntOrNull() ?: 1
+    val selectedConflictLabel = remember(selectedId, existingIds, defsMap) {
+        EnchantmentRules.formatConflictLabel(selectedId, existingIds, defsMap)
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("添加附魔（支持超限 32767）") },
+        title = { Text(if (strictLegal) "添加合法附魔" else "添加附魔（自由模式 · 最高 32767）") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Legal Enchantment Toggle Card
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (strictLegal) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "仅限合法附魔（原版兼容）",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = if (strictLegal) {
+                                    "当前：$itemCatLabel · 可选 ${availableDefs.size} 种兼容附魔"
+                                } else {
+                                    "自由模式：显示全部 ${defs.size} 种附魔，允许跨类型与超限等级"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = strictLegal,
+                            onCheckedChange = { next ->
+                                strictLegal = next
+                                onStrictLegalToggled(next)
+                                if (next && selectedDef != null && parsedLevel > selectedDef.maxVanillaLevel) {
+                                    levelText = selectedDef.maxVanillaLevel.toString()
+                                }
+                            },
+                        )
+                    }
+                }
+
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
@@ -1430,48 +1914,119 @@ private fun AddEnchantmentDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val maxAllowed = if (strictLegal) (selectedDef?.maxVanillaLevel ?: 5) else 32767
                     OutlinedTextField(
                         value = levelText,
                         onValueChange = { levelText = it },
-                        label = { Text("等级 (1–32767)") },
+                        label = { Text("等级 (1–$maxAllowed)") },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
-                    AssistChip(onClick = { levelText = "32767" }, label = { Text("32767") })
+                    if (strictLegal) {
+                        AssistChip(
+                            onClick = { levelText = maxAllowed.toString() },
+                            label = { Text("满级 $maxAllowed") },
+                        )
+                    } else {
+                        AssistChip(onClick = { levelText = "32767" }, label = { Text("32767") })
+                    }
                 }
-                if (parsedLevel > 100) {
+
+                if (selectedConflictLabel != null) {
+                    DangerWarningBanner(
+                        title = "互斥附魔提示",
+                        message = if (strictLegal) {
+                            "${selectedDef?.zhName ?: ""} $selectedConflictLabel。在合法模式下添加将自动替换冲突的旧附魔。"
+                        } else {
+                            "${selectedDef?.zhName ?: ""} $selectedConflictLabel。当前为自由模式，将允许共存（非原版合法组合）。"
+                        },
+                        severity = CautionSeverity.INFO,
+                    )
+                }
+
+                if (!strictLegal && parsedLevel > 100) {
                     DangerWarningBanner(
                         title = "极高附魔风险警告",
                         message = "32767 级时运/抢夺挖矿或杀怪会瞬间爆出数万掉落物导致崩溃卡死；建议重要存档先创建备份。",
                         severity = CautionSeverity.HIGH,
                     )
-                } else if (showDangerWarnings && selectedDef != null && parsedLevel > selectedDef.maxVanillaLevel) {
+                } else if (!strictLegal && showDangerWarnings && selectedDef != null && parsedLevel > selectedDef.maxVanillaLevel) {
                     DangerWarningBanner(
                         title = "超出原版上限 (${selectedDef.zhName} 原版最高 ${selectedDef.maxVanillaLevel} 级)",
                         message = "超限附魔在单人存档通常生效，但进入部分多人服务器可能被自动还原或触发拦截。",
                         severity = CautionSeverity.MEDIUM,
                     )
                 }
-                LazyColumn(modifier = Modifier.heightIn(max = 220.dp)) {
-                    items(filtered, key = { it.id }) { def ->
-                        val selected = def.id == selectedId
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                    RoundedCornerShape(6.dp),
-                                )
-                                .clickable {
-                                    selectedId = def.id
-                                    levelText = def.maxVanillaLevel.toString()
+
+                if (filtered.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = if (strictLegal && availableDefs.isEmpty()) {
+                                "「${itemId.removePrefix("minecraft:").ifBlank { "空槽位" }}」属于$itemCatLabel。\n关闭上方「仅限合法附魔」开关即可强制添加任意附魔。"
+                            } else {
+                                "未找到匹配的附魔"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(14.dp),
+                        )
+                    }
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 220.dp)) {
+                        items(filtered, key = { it.id }) { def ->
+                            val selected = def.id == selectedId
+                            val isLegalForItem = EnchantmentRules.isEnchantmentLegalFor(itemId, def.id)
+                            val conflict = EnchantmentRules.formatConflictLabel(def.id, existingIds, defsMap)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                        RoundedCornerShape(6.dp),
+                                    )
+                                    .clickable {
+                                        selectedId = def.id
+                                        levelText = def.maxVanillaLevel.toString()
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "${def.zhName} (${def.key})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                    if (conflict != null) {
+                                        Text(
+                                            conflict,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.sp,
+                                            color = Color(0xFFF59E0B),
+                                        )
+                                    } else if (!strictLegal && !isLegalForItem) {
+                                        Text(
+                                            "非当前物品原版附魔",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text("${def.zhName} (${def.key})", style = MaterialTheme.typography.bodySmall)
-                            Text("#${def.id}", style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    "Lv.${def.maxVanillaLevel} · #${def.id}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
@@ -1479,9 +2034,11 @@ private fun AddEnchantmentDialog(
         },
         confirmButton = {
             Button(
+                enabled = availableDefs.isNotEmpty() && selectedDef != null,
                 onClick = {
-                    val lvl = (levelText.trim().toIntOrNull() ?: 1).coerceIn(1, 32767)
-                    onAdd(selectedId, lvl)
+                    val maxAllowed = if (strictLegal) (selectedDef?.maxVanillaLevel ?: 5) else 32767
+                    val lvl = (levelText.trim().toIntOrNull() ?: 1).coerceIn(1, maxAllowed)
+                    onAdd(selectedId, lvl, strictLegal)
                 },
             ) {
                 Text("添加")

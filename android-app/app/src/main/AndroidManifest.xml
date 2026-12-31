@@ -4,6 +4,20 @@
     <!-- Only used when the user explicitly opens the online ChunkBase Seed Map tab -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Android 11+ package visibility so MCBEdit can read public game textures from installed Minecraft APKs without Root -->
+    <queries>
+        <package android:name="com.mojang.minecraftpe" />
+        <package android:name="com.mojang.minecraftpe.beta" />
+        <package android:name="com.mojang.minecraftedu" />
+        <package android:name="com.netease.x19" />
+        <package android:name="com.netease.mc.mi" />
+        <package android:name="com.netease.mc.huawei" />
+        <package android:name="com.netease.mc.vivo" />
+        <package android:name="com.netease.mc.oppo" />
+        <package android:name="com.netease.mc.bili" />
+        <package android:name="com.netease.mc.nearme.gamecenter" />
+    </queries>
+
     <application
         android:name=".BedrockEditorApp"
         android:allowBackup="false"

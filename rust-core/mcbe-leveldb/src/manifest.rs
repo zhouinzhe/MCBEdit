@@ -225,15 +225,13 @@ impl VersionSet {
         }
 
         // Level 0 sorted by descending file_number (newest first);
-        // Levels >= 1 sorted by ascending smallest_user_key (non-overlapping).
+        // Levels >= 1 sorted by ascending smallest InternalKey (user_key ASC, seq DESC).
         for (&lvl, list) in levels.iter_mut() {
             if lvl == 0 {
                 list.sort_by(|a, b| b.file_number.cmp(&a.file_number));
             } else {
                 list.sort_by(|a, b| {
-                    let au = a.smallest_user_key().unwrap_or(&[]);
-                    let bu = b.smallest_user_key().unwrap_or(&[]);
-                    au.cmp(bu)
+                    crate::coding::compare_internal_keys(&a.smallest_ikey, &b.smallest_ikey)
                 });
             }
         }

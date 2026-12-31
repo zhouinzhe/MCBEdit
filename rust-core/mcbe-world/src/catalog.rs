@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
@@ -17,78 +19,41 @@ pub struct EnchantmentDef {
     pub max_vanilla_level: i16,
 }
 
-/// Curated Minecraft Bedrock 1.21–26.x item catalog (Chinese + English searchable).
-/// Users can also type ANY custom/addon `namespace:item_id` freely.
-pub const ITEM_CATALOG: &[ItemCatalogEntry] = &[
-    // Weapons & Tools
-    ItemCatalogEntry { id: "minecraft:netherite_sword", zh_name: "下界合金剑", en_name: "Netherite Sword", category: "weapon", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:diamond_sword", zh_name: "钻石剑", en_name: "Diamond Sword", category: "weapon", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:mace", zh_name: "重锤", en_name: "Mace", category: "weapon", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:trident", zh_name: "三叉戟", en_name: "Trident", category: "weapon", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:bow", zh_name: "弓", en_name: "Bow", category: "weapon", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:crossbow", zh_name: "弩", en_name: "Crossbow", category: "weapon", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:shield", zh_name: "盾牌", en_name: "Shield", category: "weapon", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:netherite_pickaxe", zh_name: "下界合金镐", en_name: "Netherite Pickaxe", category: "tool", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:netherite_axe", zh_name: "下界合金斧", en_name: "Netherite Axe", category: "tool", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:netherite_shovel", zh_name: "下界合金锹", en_name: "Netherite Shovel", category: "tool", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:netherite_hoe", zh_name: "下界合金锄", en_name: "Netherite Hoe", category: "tool", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:diamond_pickaxe", zh_name: "钻石镐", en_name: "Diamond Pickaxe", category: "tool", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:elytra", zh_name: "鞘翅", en_name: "Elytra", category: "armor", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:netherite_helmet", zh_name: "下界合金头盔", en_name: "Netherite Helmet", category: "armor", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:netherite_chestplate", zh_name: "下界合金胸甲", en_name: "Netherite Chestplate", category: "armor", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:netherite_leggings", zh_name: "下界合金护腿", en_name: "Netherite Leggings", category: "armor", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:netherite_boots", zh_name: "下界合金靴子", en_name: "Netherite Boots", category: "armor", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:diamond_helmet", zh_name: "钻石头盔", en_name: "Diamond Helmet", category: "armor", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:diamond_chestplate", zh_name: "钻石胸甲", en_name: "Diamond Chestplate", category: "armor", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:diamond_leggings", zh_name: "钻石护腿", en_name: "Diamond Leggings", category: "armor", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:diamond_boots", zh_name: "钻石靴子", en_name: "Diamond Boots", category: "armor", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:totem_of_undying", zh_name: "不死图腾", en_name: "Totem of Undying", category: "combat", max_stack: 1 },
-    // Resources & Rare items
-    ItemCatalogEntry { id: "minecraft:diamond", zh_name: "钻石", en_name: "Diamond", category: "resource", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:netherite_ingot", zh_name: "下界合金锭", en_name: "Netherite Ingot", category: "resource", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:netherite_upgrade_smithing_template", zh_name: "下界合金升级锻造模板", en_name: "Netherite Upgrade Template", category: "resource", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:emerald", zh_name: "绿宝石", en_name: "Emerald", category: "resource", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:iron_ingot", zh_name: "铁锭", en_name: "Iron Ingot", category: "resource", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:gold_ingot", zh_name: "金锭", en_name: "Gold Ingot", category: "resource", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:copper_ingot", zh_name: "铜锭", en_name: "Copper Ingot", category: "resource", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:nether_star", zh_name: "下界之星", en_name: "Nether Star", category: "resource", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:heavy_core", zh_name: "沉重核心", en_name: "Heavy Core", category: "resource", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:breeze_rod", zh_name: "旋风棒", en_name: "Breeze Rod", category: "resource", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:wind_charge", zh_name: "风弹", en_name: "Wind Charge", category: "combat", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:ominous_trial_key", zh_name: "不祥试炼钥匙", en_name: "Ominous Trial Key", category: "resource", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:trial_key", zh_name: "试炼钥匙", en_name: "Trial Key", category: "resource", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:resin_clump", zh_name: "树脂团", en_name: "Resin Clump", category: "resource", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:ender_pearl", zh_name: "末影珍珠", en_name: "Ender Pearl", category: "utility", max_stack: 16 },
-    ItemCatalogEntry { id: "minecraft:ender_eye", zh_name: "末影之眼", en_name: "Eye of Ender", category: "utility", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:firework_rocket", zh_name: "烟花火箭", en_name: "Firework Rocket", category: "utility", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:experience_bottle", zh_name: "附魔之瓶", en_name: "Bottle o' Enchanting", category: "utility", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:enchanted_golden_apple", zh_name: "附魔金苹果", en_name: "Enchanted Golden Apple", category: "food", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:golden_apple", zh_name: "金苹果", en_name: "Golden Apple", category: "food", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:golden_carrot", zh_name: "金胡萝卜", en_name: "Golden Carrot", category: "food", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:cooked_beef", zh_name: "牛排", en_name: "Steak", category: "food", max_stack: 64 },
-    // Containers & Special Blocks
-    ItemCatalogEntry { id: "minecraft:undyed_shulker_box", zh_name: "潜影盒", en_name: "Shulker Box", category: "container", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:bundle", zh_name: "收纳袋", en_name: "Bundle", category: "container", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:ender_chest", zh_name: "末影箱", en_name: "Ender Chest", category: "container", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:chest", zh_name: "箱子", en_name: "Chest", category: "container", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:copper_chest", zh_name: "铜箱子", en_name: "Copper Chest", category: "container", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:crafter", zh_name: "合成器", en_name: "Crafter", category: "redstone", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:command_block", zh_name: "命令方块", en_name: "Command Block", category: "technical", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:structure_block", zh_name: "结构方块", en_name: "Structure Block", category: "technical", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:barrier", zh_name: "屏障", en_name: "Barrier", category: "technical", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:light_block_15", zh_name: "光源方块(15)", en_name: "Light Block 15", category: "technical", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:bedrock", zh_name: "基岩", en_name: "Bedrock", category: "block", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:obsidian", zh_name: "黑曜石", en_name: "Obsidian", category: "block", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:beacon", zh_name: "信标", en_name: "Beacon", category: "block", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:tnt", zh_name: "TNT", en_name: "TNT", category: "redstone", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:redstone", zh_name: "红石粉", en_name: "Redstone Dust", category: "redstone", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:torch", zh_name: "火把", en_name: "Torch", category: "block", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:pale_oak_log", zh_name: "苍白橡木原木", en_name: "Pale Oak Log", category: "block", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:creaking_heart", zh_name: "嘎枝之心", en_name: "Creaking Heart", category: "block", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:arrow", zh_name: "箭", en_name: "Arrow", category: "combat", max_stack: 64 },
-    ItemCatalogEntry { id: "minecraft:water_bucket", zh_name: "水桶", en_name: "Water Bucket", category: "utility", max_stack: 1 },
-    ItemCatalogEntry { id: "minecraft:lava_bucket", zh_name: "熔岩桶", en_name: "Lava Bucket", category: "utility", max_stack: 1 },
-];
+const ITEMS_CATALOG_TSV: &str = include_str!("items_catalog.tsv");
+static ITEM_CATALOG_CACHE: OnceLock<Vec<ItemCatalogEntry>> = OnceLock::new();
+
+/// Complete Minecraft Bedrock 1.21–26.x item catalog (1,450+ items, Chinese + English searchable).
+/// Users can also enter ANY custom/addon `namespace:item_id` freely.
+pub fn item_catalog() -> &'static [ItemCatalogEntry] {
+    ITEM_CATALOG_CACHE.get_or_init(|| {
+        let mut out = Vec::with_capacity(1500);
+        for line in ITEMS_CATALOG_TSV.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let mut parts = trimmed.split('\t');
+            let (Some(id), Some(zh_name), Some(en_name), Some(category), Some(stack_str)) = (
+                parts.next(),
+                parts.next(),
+                parts.next(),
+                parts.next(),
+                parts.next(),
+            ) else {
+                continue;
+            };
+            let max_stack = stack_str.parse::<u8>().unwrap_or(64);
+            out.push(ItemCatalogEntry {
+                id,
+                zh_name,
+                en_name,
+                category,
+                max_stack,
+            });
+        }
+        out
+    })
+}
 
 /// Complete Minecraft Bedrock numeric enchantment ID table (through 1.21–26.x including Mace enchants).
 pub const ENCHANTMENTS: &[EnchantmentDef] = &[
@@ -183,5 +148,19 @@ pub fn biome_name(id: i32) -> &'static str {
         192 => "樱花树林 (Cherry Grove)",
         193 => "苍白花园 (Pale Garden)",
         _ => "未知生物群系",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loads_full_bedrock_item_catalog() {
+        let items = item_catalog();
+        assert!(items.len() >= 1400, "expected >= 1400 items, got {}", items.len());
+        assert!(items.iter().any(|i| i.id == "minecraft:netherite_sword"));
+        assert!(items.iter().any(|i| i.id == "minecraft:creaking_spawn_egg"));
+        assert!(items.iter().any(|i| i.id == "minecraft:light_block_15"));
     }
 }

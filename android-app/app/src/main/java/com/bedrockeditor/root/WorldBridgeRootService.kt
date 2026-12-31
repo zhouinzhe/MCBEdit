@@ -293,6 +293,28 @@ class WorldBridgeRootService : RootService() {
                 throw t
             }
         }
+
+        override fun resolvePackageApkPaths(targetPackages: Array<String>?): String {
+            val pkgs = PathSecurityPolicy.sanitizePackages(targetPackages)
+            val results = mutableListOf<PackageApkInfo>()
+            for (pkg in pkgs) {
+                val out = runArgvCommand(listOf("/system/bin/pm", "path", pkg)) ?: continue
+                val paths = out.lineSequence()
+                    .map { it.trim() }
+                    .filter { it.startsWith("package:") }
+                    .map { it.removePrefix("package:").trim() }
+                    .filter { p ->
+                        p.endsWith(".apk") &&
+                            !p.contains("..") &&
+                            (p.startsWith("/data/app/") || p.startsWith("/system/") || p.startsWith("/product/") || p.startsWith("/vendor/"))
+                    }
+                    .toList()
+                if (paths.isNotEmpty()) {
+                    results.add(PackageApkInfo(packageName = pkg, apkPaths = paths))
+                }
+            }
+            return json.encodeToString(results)
+        }
     }
 
     private fun probeCandidateRoots(pkgs: List<String>, userId: Int): List<Triple<File, String, String>> {

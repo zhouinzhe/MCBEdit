@@ -9,7 +9,7 @@ use mcbe_render::slime::is_slime_chunk;
 use mcbe_render::{
     lod_chunks_per_tile, RenderLayer, RenderOptions, TileRenderer, TILE_SIZE_PX,
 };
-use mcbe_world::catalog::{ENCHANTMENTS, ITEM_CATALOG};
+use mcbe_world::catalog::{item_catalog, ENCHANTMENTS};
 use mcbe_world::inventory::PlayerProfileDto;
 use mcbe_world::world_settings::WorldSettingsDto;
 use mcbe_world::{Dimension, WorldSession};
@@ -577,7 +577,7 @@ pub extern "system" fn Java_com_bedrockeditor_bridge_NativeWorldBridge_nativeGet
     mut env: JNIEnv,
     _cls: JClass,
 ) -> jstring {
-    match serde_json::to_string(ITEM_CATALOG) {
+    match serde_json::to_string(item_catalog()) {
         Ok(json) => make_jstring(&mut env, &json),
         Err(e) => {
             throw_runtime(&mut env, &e.to_string());

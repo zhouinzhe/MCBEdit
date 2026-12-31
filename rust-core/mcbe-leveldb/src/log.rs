@@ -13,6 +13,16 @@ const RECORD_LAST: u8 = 4;
 
 /// Reads all logical records from a LevelDB WAL or MANIFEST log stream.
 pub fn read_log_records(data: &[u8]) -> Result<Vec<Vec<u8>>> {
+    read_log_records_impl(data, false)
+}
+
+/// Tolerant WAL log reader: returns all valid records decoded before any truncated/recycled tail
+/// instead of discarding the entire `.log` file (common after Android app kills/suspends).
+pub fn read_log_records_tolerant(data: &[u8]) -> Vec<Vec<u8>> {
+    read_log_records_impl(data, true).unwrap_or_default()
+}
+
+fn read_log_records_impl(data: &[u8], tolerant: bool) -> Result<Vec<Vec<u8>>> {
     let mut records = Vec::new();
     let mut current: Option<Vec<u8>> = None;
     let mut block_start = 0usize;
@@ -27,8 +37,8 @@ pub fn read_log_records(data: &[u8]) -> Result<Vec<Vec<u8>>> {
             let length = u16::from_le_bytes(block[pos + 4..pos + 6].try_into().unwrap()) as usize;
             let rec_type = block[pos + 6];
 
-            // Zeroed tail padding inside a block
-            if expected_crc == 0 && length == 0 && rec_type == 0 {
+            // Zeroed / kZeroType preallocated padding inside a block
+            if rec_type == 0 {
                 break;
             }
 
@@ -42,6 +52,10 @@ pub fn read_log_records(data: &[u8]) -> Result<Vec<Vec<u8>>> {
             let payload = &block[payload_start..payload_end];
             let actual_crc = mask_crc(crc32c_extend(crc32c_extend(0, &[rec_type]), payload));
             if actual_crc != expected_crc {
+                if tolerant {
+                    // Stop reading corrupt tail but preserve all earlier valid WAL records!
+                    return Ok(records);
+                }
                 return Err(LevelDbError::Corruption(format!(
                     "WAL/MANIFEST record CRC mismatch at offset {}",
                     block_start + pos
@@ -68,6 +82,9 @@ pub fn read_log_records(data: &[u8]) -> Result<Vec<Vec<u8>>> {
                     }
                 }
                 _ => {
+                    if tolerant {
+                        return Ok(records);
+                    }
                     return Err(LevelDbError::Corruption(format!(
                         "unknown WAL record type {rec_type}"
                     )));

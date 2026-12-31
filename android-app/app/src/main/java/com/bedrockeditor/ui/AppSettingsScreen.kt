@@ -19,7 +19,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RestartAlt
@@ -28,6 +31,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -59,8 +63,10 @@ import com.bedrockeditor.storage.SeedMapMode
 fun AppSettingsScreen(
     state: AppUiState,
     vm: EditorViewModel,
+    onImportTexturePack: () -> Unit = {},
 ) {
     val prefs = state.appPreferences
+    val tex = state.textureStatus
     var showResetConfirm by remember { mutableStateOf(false) }
 
     BackHandler {
@@ -79,7 +85,7 @@ fun AppSettingsScreen(
                     Column {
                         Text("MCBEdit 全局设置", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "外观、地图渲染、ChunkBase 与安全保护",
+                            "外观、游戏贴图、地图渲染、ChunkBase 与安全保护",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -116,6 +122,41 @@ fun AppSettingsScreen(
                         vm.updateAppPreferences { it.copy(dynamicColor = enabled) }
                     },
                 )
+            }
+
+            // 1.5 游戏内真实物品贴图资源库
+            SettingsSectionCard(icon = Icons.Default.Image, title = "物品栏游戏内贴图") {
+                Text(
+                    text = if (tex.textureCount > 0) {
+                        "已缓存 ${tex.textureCount} 张原始贴图（已映射 ${tex.mappedKeyCount} 个道具）\n来源：${tex.sourceLabel}"
+                    } else {
+                        "尚未提取游戏贴图。支持直接从本机已安装的 Minecraft 基岩版 APK（含分包）提取真实 16×16 像素贴图，或导入自定义 .mcpack / .zip 材质包。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(onClick = { vm.pullGameTexturesFromDevice() }) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (tex.textureCount > 0) "重新拉取游戏贴图" else "从本机 Minecraft 拉取贴图")
+                    }
+                    FilledTonalButton(onClick = onImportTexturePack) {
+                        Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("导入材质包 / APK")
+                    }
+                    if (tex.textureCount > 0) {
+                        OutlinedButton(onClick = { vm.clearGameTextureCache() }) {
+                            Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("清空贴图缓存")
+                        }
+                    }
+                }
             }
 
             // 2. 地图渲染与默认图层
@@ -197,7 +238,13 @@ fun AppSettingsScreen(
             }
 
             // 4. 编辑器与安全保护
-            SettingsSectionCard(icon = Icons.Default.Security, title = "NBT 翻译与安全防护") {
+            SettingsSectionCard(icon = Icons.Default.Security, title = "编辑器、NBT 翻译与安全防护") {
+                SettingsSwitchRow(
+                    title = "物品附魔默认仅显示合法类型",
+                    subtitle = "开启后按原版规则过滤兼容附魔（如剑可附锋利、弓不可附锋利）并自动处理互斥附魔；也可在添加附魔时随时开关",
+                    checked = prefs.strictLegalEnchantments,
+                    onCheckedChange = { v -> vm.updateAppPreferences { it.copy(strictLegalEnchantments = v) } },
+                )
                 SettingsSwitchRow(
                     title = "NBT 树显示中文键名与数值翻译",
                     subtitle = "为 150+ 基岩版核心键名、游戏规则、维度与附魔 ID 自动标注中文释义",
