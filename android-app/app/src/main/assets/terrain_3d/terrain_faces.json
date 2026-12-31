@@ -1,0 +1,10 @@
+{
+  "formatVersion": 1,
+  "tilePx": 16,
+  "padPx": 1,
+  "cellPx": 18,
+  "columns": 30,
+  "rows": 29,
+  "uniqueTiles": 850,
+  "mappedBlocks": 1355
+}

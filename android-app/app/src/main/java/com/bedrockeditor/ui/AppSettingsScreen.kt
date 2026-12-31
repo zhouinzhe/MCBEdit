@@ -39,6 +39,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,6 +55,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.bedrockeditor.BuildConfig
+import com.bedrockeditor.render3d.VoxelRenderTier
 import com.bedrockeditor.storage.AppPreferences
 import com.bedrockeditor.storage.AppThemeMode
 import com.bedrockeditor.storage.SeedMapMode
@@ -193,6 +195,43 @@ fun AppSettingsScreen(
                     checked = prefs.defaultShowSeedLayer,
                     onCheckedChange = { v -> vm.updateAppPreferences { it.copy(defaultShowSeedLayer = v) } },
                 )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                Text("3D 体素预览默认画质档位（轨道沙盘视角）", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    VoxelRenderTier.entries.forEach { tier ->
+                        FilterChip(
+                            selected = prefs.default3dRenderTier == tier.nativeId,
+                            onClick = { vm.updateAppPreferences { it.copy(default3dRenderTier = tier.nativeId) } },
+                            label = { Text(tier.shortLabel) },
+                        )
+                    }
+                }
+                val selectedTier = VoxelRenderTier.entries.firstOrNull { it.nativeId == prefs.default3dRenderTier }
+                    ?: VoxelRenderTier.FANCY_TRANSPARENT
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text(
+                            "当前档位：${selectedTier.shortLabel} — ${selectedTier.desc}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            "预览时可在 3D 界面顶部随时一键切换，所有档位均采用轨道沙盘操控。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                 Text("瓦片内存缓存上限（越大拖动越丝滑，内存占用略增）", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

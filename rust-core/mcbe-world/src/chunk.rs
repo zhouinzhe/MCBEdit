@@ -422,19 +422,39 @@ impl Default for ChunkBiomeData {
     }
 }
 
-/// Decodes Bedrock `Data3D` (tag 43) or falls back to `Data2D` (tag 45).
-pub fn decode_chunk_biomes(db: &LevelDb, cx: i32, cz: i32, dim: Dimension) -> ChunkBiomeData {
-    if let Ok(Some(data3d)) = db.get(&chunk_key(cx, cz, dim, chunk_tag::DATA_3D)) {
+/// Decodes Bedrock `Data3D` (tag 43) or falls back to `Data2D` (tag 45), checking an optional
+/// unsaved `pending_kv` draft map first.
+pub fn decode_chunk_biomes_with_overlay(
+    db: &LevelDb,
+    pending_kv: Option<&std::collections::BTreeMap<Vec<u8>, Option<Vec<u8>>>>,
+    cx: i32,
+    cz: i32,
+    dim: Dimension,
+) -> ChunkBiomeData {
+    let read_key = |key: &[u8]| -> Option<Vec<u8>> {
+        if let Some(ov) = pending_kv {
+            if let Some(entry) = ov.get(key) {
+                return entry.clone();
+            }
+        }
+        db.get(key).ok().flatten()
+    };
+    if let Some(data3d) = read_key(&chunk_key(cx, cz, dim, chunk_tag::DATA_3D)) {
         if let Some(parsed) = parse_data3d(&data3d, dim) {
             return parsed;
         }
     }
-    if let Ok(Some(data2d)) = db.get(&chunk_key(cx, cz, dim, chunk_tag::DATA_2D)) {
+    if let Some(data2d) = read_key(&chunk_key(cx, cz, dim, chunk_tag::DATA_2D)) {
         if let Some(parsed) = parse_data2d(&data2d) {
             return parsed;
         }
     }
     ChunkBiomeData::default()
+}
+
+/// Decodes Bedrock `Data3D` (tag 43) or falls back to `Data2D` (tag 45).
+pub fn decode_chunk_biomes(db: &LevelDb, cx: i32, cz: i32, dim: Dimension) -> ChunkBiomeData {
+    decode_chunk_biomes_with_overlay(db, None, cx, cz, dim)
 }
 
 fn parse_data2d(data: &[u8]) -> Option<ChunkBiomeData> {
@@ -588,10 +608,22 @@ impl ChunkSurfaceSummary {
     }
 
     /// Optimized chunk decoder supporting LOD column stride (`step = 1, 2, 4`) and optional cave scan.
-    /// When `need_cave == false`, scanning terminates as soon as the surface (and riverbed for water)
-    /// is resolved — ~4x faster on deep 1.18–26.x worlds!
     pub fn decode_with_options(
         db: &LevelDb,
+        cx: i32,
+        cz: i32,
+        dim: Dimension,
+        step: usize,
+        need_cave: bool,
+    ) -> Result<Option<Self>> {
+        Self::decode_with_overlay(db, None, cx, cz, dim, step, need_cave)
+    }
+
+    /// Overlay-aware chunk decoder: checks unsaved `pending_kv` draft entries before LevelDB so
+    /// pasted or cropped chunks render live on the 2D map even before saving to disk.
+    pub fn decode_with_overlay(
+        db: &LevelDb,
+        pending_kv: Option<&std::collections::BTreeMap<Vec<u8>, Option<Vec<u8>>>>,
         cx: i32,
         cz: i32,
         dim: Dimension,
@@ -602,10 +634,19 @@ impl ChunkSurfaceSummary {
         let min_sc = dim.min_subchunk_y();
         let max_sc = dim.max_subchunk_y().saturating_add(1); // tolerate Y=320 edge builds
 
+        let read_key = |key: &[u8]| -> Result<Option<Vec<u8>>> {
+            if let Some(ov) = pending_kv {
+                if let Some(entry) = ov.get(key) {
+                    return Ok(entry.clone());
+                }
+            }
+            Ok(db.get(key)?)
+        };
+
         let mut subchunks: Vec<(i8, DecodedSubChunk)> = Vec::new();
         for sc_y in (min_sc..=max_sc).rev() {
             let key = subchunk_key(cx, cz, dim, sc_y);
-            if let Some(raw) = db.get(&key)? {
+            if let Some(raw) = read_key(&key)? {
                 if let Ok(sc) = DecodedSubChunk::decode(&raw, sc_y) {
                     subchunks.push((sc_y, sc));
                 }
@@ -614,7 +655,7 @@ impl ChunkSurfaceSummary {
 
         // LegacyTerrain (tag 48) fallback for pre-1.0 upgraded worlds
         if subchunks.is_empty() {
-            if let Some(legacy) = db.get(&chunk_key(cx, cz, dim, chunk_tag::LEGACY_TERRAIN))? {
+            if let Some(legacy) = read_key(&chunk_key(cx, cz, dim, chunk_tag::LEGACY_TERRAIN))? {
                 if legacy.len() >= 32768 {
                     return Ok(Some(Self::decode_legacy_terrain(db, cx, cz, dim, &legacy)));
                 }
@@ -622,7 +663,7 @@ impl ChunkSurfaceSummary {
             return Ok(None);
         }
 
-        let biome_data = decode_chunk_biomes(db, cx, cz, dim);
+        let biome_data = decode_chunk_biomes_with_overlay(db, pending_kv, cx, cz, dim);
         let mut top_block = vec!["minecraft:air".to_string(); 256];
         let mut is_water = [false; 256];
         let mut water_depth = [0u8; 256];

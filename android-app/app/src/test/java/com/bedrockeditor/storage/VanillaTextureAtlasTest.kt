@@ -112,4 +112,49 @@ class VanillaTextureAtlasTest {
         }
         assertTrue("Missing structure icons in atlas: $missingStructures", missingStructures.isEmpty())
     }
+
+    @Serializable
+    private data class Terrain3dAtlasMeta(
+        val formatVersion: Int,
+        val tilePx: Int,
+        val padPx: Int,
+        val cellPx: Int,
+        val columns: Int,
+        val rows: Int,
+        val uniqueTiles: Int,
+        val mappedBlocks: Int,
+    )
+
+    @Test
+    fun bundledTerrain3dAtlasMatchesPngDimensionsAndCoverage() {
+        val assetDir = File("src/main/assets/terrain_3d")
+        val metaFile = File(assetDir, "terrain_faces.json")
+        val pngFile = File(assetDir, "terrain_faces.png")
+
+        assertTrue("Missing bundled terrain_faces.json at ${metaFile.absolutePath}", metaFile.exists())
+        assertTrue("Missing bundled terrain_faces.png at ${pngFile.absolutePath}", pngFile.exists())
+
+        val meta = json.decodeFromString<Terrain3dAtlasMeta>(metaFile.readText(Charsets.UTF_8))
+        assertEquals(16, meta.tilePx)
+        assertEquals(1, meta.padPx)
+        assertEquals(18, meta.cellPx)
+        assertEquals(meta.tilePx + meta.padPx * 2, meta.cellPx)
+        assertTrue("Expected >= 500 unique 3D terrain tiles, got ${meta.uniqueTiles}", meta.uniqueTiles >= 500)
+        assertTrue("Expected >= 1300 mapped 3D blocks, got ${meta.mappedBlocks}", meta.mappedBlocks >= 1300)
+        assertTrue("Atlas capacity too small", meta.columns * meta.rows >= meta.uniqueTiles)
+
+        val header = pngFile.inputStream().use { inp ->
+            ByteArray(24).also { buf ->
+                assertEquals(24, inp.read(buf))
+            }
+        }
+        val expectedSig = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        assertTrue("terrain_faces.png is not a valid PNG", header.copyOfRange(0, 8).contentEquals(expectedSig))
+
+        val bb = ByteBuffer.wrap(header, 16, 8).order(ByteOrder.BIG_ENDIAN)
+        val pngWidth = bb.int
+        val pngHeight = bb.int
+        assertEquals(meta.columns * meta.cellPx, pngWidth)
+        assertEquals(meta.rows * meta.cellPx, pngHeight)
+    }
 }

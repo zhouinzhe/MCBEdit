@@ -11,14 +11,19 @@ import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.bedrockeditor.bridge.BlockInspect
+import com.bedrockeditor.bridge.ClipMeta
+import com.bedrockeditor.bridge.CropBoxDto
 import com.bedrockeditor.bridge.MapMarker
 import com.bedrockeditor.bridge.NativeWorldBridge
 import com.bedrockeditor.bridge.NbtTreeNode
+import com.bedrockeditor.bridge.PasteOptionsDto
 import com.bedrockeditor.bridge.PlayerProfile
 import com.bedrockeditor.bridge.PlayerSummary
 import com.bedrockeditor.bridge.StructureLocation
 import com.bedrockeditor.bridge.WorldSettings
 import com.bedrockeditor.bridge.WorldSummary
+import com.bedrockeditor.render3d.VoxelMeshData
+import com.bedrockeditor.render3d.VoxelRenderTier
 import com.bedrockeditor.root.PathSecurityPolicy
 import com.bedrockeditor.root.RootBridgeClient
 import com.bedrockeditor.root.RootDiagnostics
@@ -26,6 +31,7 @@ import com.bedrockeditor.root.RootWorldMeta
 import com.bedrockeditor.storage.AppPreferences
 import com.bedrockeditor.storage.AppSettingsRepository
 import com.bedrockeditor.storage.BackupRecord
+import com.bedrockeditor.storage.BuildingStashRepository
 import com.bedrockeditor.storage.ItemTextureSprite
 import com.bedrockeditor.storage.MinecraftTextureRepository
 import com.bedrockeditor.storage.SandboxWorkspaceManager
@@ -47,6 +53,7 @@ import java.io.File
 import java.net.URLEncoder
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
@@ -58,6 +65,7 @@ enum class AppScreen {
     NBT_TREE,
     SEED_FINDER,
     APP_SETTINGS,
+    VOXEL_PREVIEW,
 }
 
 enum class RenderLayerUi(val id: String, val label: String) {
@@ -121,6 +129,15 @@ data class AppUiState(
     val inspectedBlock: BlockInspect? = null,
     val selectedStructurePin: StructureLocation? = null,
 
+    // Chunk & Building Transfer + Cross-World Stash + OpenGL ES 3.0 3D Preview state
+    val workbenchMode: WorkbenchMode = WorkbenchMode.Browse,
+    val selectGestureTool: SelectGestureTool = SelectGestureTool.BOX_SELECT,
+    val chunkSelection: ChunkSelectionRect? = null,
+    val pastePlacement: PastePlacementState? = null,
+    val buildingStash: List<ClipMeta> = emptyList(),
+    val showStashSheet: Boolean = false,
+    val voxelPreview: VoxelPreviewState? = null,
+
     // Sub-editors
     val players: List<PlayerSummary> = emptyList(),
     val selectedPlayer: PlayerProfile? = null,
@@ -128,7 +145,7 @@ data class AppUiState(
     val nbtTarget: NbtTarget? = null,
     val nbtTree: NbtTreeNode? = null,
 
-    // Bedrock Seed Map & ChunkBase state
+    // Bedrock Seed Map state
     val seedFinderReturnScreen: AppScreen = AppScreen.HOME,
     val seedMapMode: SeedMapMode = SeedMapMode.NATIVE_LAYER,
     val seedQueryText: String = "",
@@ -147,6 +164,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private val rootClient = RootBridgeClient(application)
     private val settingsRepo = AppSettingsRepository(application)
     private val textureRepo = MinecraftTextureRepository(application)
+    private val stashRepo = BuildingStashRepository(application)
 
     private val _state = MutableStateFlow(
         AppUiState(
@@ -168,10 +186,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private val tileRenderDispatcher = Dispatchers.IO.limitedParallelism(3)
     private val activeTileJobs = ConcurrentHashMap<String, Job>()
     private val activeSeedBiomeJobs = ConcurrentHashMap<String, Job>()
+    private val activeBusyCount = AtomicInteger(0)
     private var seedSearchJob: Job? = null
+    private var meshBuildJob: Job? = null
 
     init {
         refreshSandboxAndBackups()
+        refreshBuildingStash()
         viewModelScope.launch {
             settingsRepo.settings.collect { prefs ->
                 tileBitmapCache.resize(prefs.tileCacheSize.coerceIn(128, 1024))
@@ -529,6 +550,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 pixelsPerBlock = 3.5f, // Open in crisp authentic 1:1 block = pixel view
                 inspectedBlock = null,
                 selectedStructurePin = null,
+                workbenchMode = WorkbenchMode.Browse,
+                selectGestureTool = SelectGestureTool.BOX_SELECT,
+                chunkSelection = null,
+                pastePlacement = null,
+                voxelPreview = null,
+                showStashSheet = false,
                 seedQueryText = summary.seed,
                 seedQueryDim = initDim,
                 seedQueryCenterX = camX.roundToInt(),
@@ -556,6 +583,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     worldSummary = null,
                     inspectedBlock = null,
                     selectedStructurePin = null,
+                    workbenchMode = WorkbenchMode.Browse,
+                    chunkSelection = null,
+                    pastePlacement = null,
+                    voxelPreview = null,
+                    showStashSheet = false,
                     markers = emptyList(),
                     seedResults = emptyList(),
                 )
@@ -564,6 +596,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun closeWorldInternal() {
+        meshBuildJob?.cancel()
         clearTileCacheAndJobs()
         val h = _state.value.sessionHandle
         if (h > 0) {
@@ -810,6 +843,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun clearSeedResults() {
+        seedSearchJob?.cancel()
+        _state.update { it.copy(seedResults = emptyList(), seedSearching = false) }
+    }
+
     fun setRenderLayer(layer: RenderLayerUi) {
         clearTileCacheAndJobs()
         _state.update { it.copy(renderLayer = layer, tileRevision = it.tileRevision + 1) }
@@ -820,9 +858,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(showSlimeChunks = enabled, tileRevision = it.tileRevision + 1) }
     }
 
+    /**
+     * Chunk grid is rendered vector-crisp directly on Compose Canvas, so toggling takes 0ms
+     * and never evicts the 512-tile terrain LRU cache!
+     */
     fun toggleChunkGrid(enabled: Boolean) {
-        clearTileCacheAndJobs()
-        _state.update { it.copy(showChunkGrid = enabled, tileRevision = it.tileRevision + 1) }
+        _state.update { it.copy(showChunkGrid = enabled) }
     }
 
     fun toggleMarkers(enabled: Boolean) {
@@ -907,13 +948,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun lodDisplayLabel(lod: Int): String = when (lod) {
-        0 -> "原始 1:1 (LOD 0)"
-        1 -> "节能概览 (LOD 1)"
-        else -> "超广角节能 (LOD 2)"
+        0 -> "1:1"
+        1 -> "LOD1"
+        else -> "LOD2"
     }
 
     private fun tileKey(s: AppUiState, lod: Int, tileX: Int, tileZ: Int): String =
-        "${s.sessionHandle}_${s.currentDimension}_${s.renderLayer.id}_${s.showSlimeChunks}_${s.showChunkGrid}_${s.showSeedBiomes}_${lod}_${tileX}_${tileZ}"
+        "${s.sessionHandle}_${s.currentDimension}_${s.renderLayer.id}_${s.showSlimeChunks}_${s.showSeedBiomes}_${lod}_${tileX}_${tileZ}"
 
     /**
      * Pure side-effect-free lookup for Compose Canvas drawScope.
@@ -993,7 +1034,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val dim = s.currentDimension
         val layerId = s.renderLayer.id
         val slime = s.showSlimeChunks
-        val grid = s.showChunkGrid
         val seedBiomes = s.showSeedBiomes
 
         for ((tx, tz, _) in missing) {
@@ -1009,7 +1049,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         dimId = dim,
                         layer = layerId,
                         showSlime = slime,
-                        showGrid = grid,
+                        showGrid = false, // Vector-crisp chunk grid drawn on Compose Canvas!
                         showSeedBiomes = seedBiomes,
                     )
                     if (pixels.size == 128 * 128) {
@@ -1354,19 +1394,31 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun saveWorldSettingsEdit(updated: WorldSettings) {
+    fun saveWorldSettingsEdit(updated: WorldSettings, onSaved: (() -> Unit)? = null) {
         val h = _state.value.sessionHandle
         if (h <= 0) return
+        val oldSeed = _state.value.worldSummary?.seed
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 NativeWorldBridge.updateWorldSettings(h, updated)
                 refreshSessionSummarySync(h)
             }.onSuccess {
+                val seedChanged = oldSeed != null && oldSeed != updated.seed
+                if (seedChanged) {
+                    clearTileCacheAndJobs()
+                    clearSeedBiomeTileCacheAndJobs()
+                }
                 _state.update {
                     it.copy(
                         worldSettings = updated,
+                        seedQueryText = if (seedChanged) updated.seed else it.seedQueryText,
+                        tileRevision = if (seedChanged) it.tileRevision + 1 else it.tileRevision,
+                        seedBiomeTileRevision = if (seedChanged) it.seedBiomeTileRevision + 1 else it.seedBiomeTileRevision,
                         toastMessage = "世界设置已更新至草稿",
                     )
+                }
+                if (onSaved != null) {
+                    withContext(Dispatchers.Main) { onSaved() }
                 }
             }.onFailure { e -> _state.update { it.copy(errorMessage = e.message) } }
         }
@@ -1492,6 +1544,485 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    // ============================================================================
+    // Chunk / Building Transfer, Cross-World Stash & OpenGL ES 3.0 3D Free-Crop
+    // ============================================================================
+
+    fun refreshBuildingStash() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val list = stashRepo.listClips()
+            _state.update { it.copy(buildingStash = list) }
+        }
+    }
+
+    fun setShowStashSheet(show: Boolean) {
+        if (show) refreshBuildingStash()
+        _state.update { it.copy(showStashSheet = show) }
+    }
+
+    fun setWorkbenchMode(mode: WorkbenchMode) {
+        _state.update { s ->
+            s.copy(
+                workbenchMode = mode,
+                inspectedBlock = if (mode == WorkbenchMode.Browse) s.inspectedBlock else null,
+                selectedStructurePin = if (mode == WorkbenchMode.Browse) s.selectedStructurePin else null,
+                pastePlacement = if (mode == WorkbenchMode.PastePlace) s.pastePlacement else null,
+            )
+        }
+    }
+
+    fun setSelectGestureTool(tool: SelectGestureTool) {
+        _state.update { it.copy(selectGestureTool = tool) }
+    }
+
+    fun setChunkSelection(rect: ChunkSelectionRect?) {
+        _state.update { it.copy(chunkSelection = rect?.normalized()) }
+    }
+
+    fun captureSelectionToStash(
+        name: String,
+        cropOverride: CropBoxDto? = null,
+        enterPasteAfter: Boolean = false,
+        cutSourceFlag: Boolean = false,
+    ) {
+        val s = _state.value
+        val handle = s.sessionHandle
+        val sel = s.chunkSelection?.normalized() ?: return
+        if (handle <= 0) return
+        val dim = s.currentDimension
+        val finalName = name.trim().ifBlank {
+            "${s.worldSummary?.levelName ?: "建筑"} (${sel.widthChunks}×${sel.depthChunks} 区块)"
+        }
+
+        runBusy("正在打包选区区块至搬家库...") {
+            val (clipId, outFile) = stashRepo.allocateClipPath()
+            val meta = NativeWorldBridge.captureChunksToClip(
+                handle = handle,
+                minCx = sel.minChunkX,
+                maxCx = sel.maxChunkX,
+                minCz = sel.minChunkZ,
+                maxCz = sel.maxChunkZ,
+                dimId = dim,
+                clipId = clipId,
+                name = finalName,
+                outPath = outFile.absolutePath,
+                crop = cropOverride,
+            )
+            val updatedList = stashRepo.listClips()
+            _state.update { cur ->
+                val nextPaste = if (enterPasteAfter) {
+                    PastePlacementState(
+                        clip = meta,
+                        crop = cropOverride ?: meta.crop,
+                        targetChunkX = floor(cur.cameraX / 16f).toInt(),
+                        targetChunkZ = floor(cur.cameraZ / 16f).toInt(),
+                        cutSource = cutSourceFlag,
+                    )
+                } else {
+                    cur.pastePlacement
+                }
+                cur.copy(
+                    buildingStash = updatedList,
+                    workbenchMode = if (enterPasteAfter) WorkbenchMode.PastePlace else cur.workbenchMode,
+                    pastePlacement = nextPaste,
+                    screen = if (enterPasteAfter && cur.screen == AppScreen.VOXEL_PREVIEW) AppScreen.WORKBENCH else cur.screen,
+                    toastMessage = if (enterPasteAfter) {
+                        "已入库「${meta.name}」，请在地图上摆放目标位置"
+                    } else {
+                        "已保存「${meta.name}」至搬家库（${meta.chunkCount} 区块 · ${meta.blockEntityCount} 容器 · ${meta.actorCount} 实体）"
+                    },
+                )
+            }
+        }
+    }
+
+    fun startPasteFromClip(
+        clip: ClipMeta,
+        cropOverride: CropBoxDto? = null,
+        cutSourceFlag: Boolean = false,
+    ) {
+        val s = _state.value
+        if (s.sessionHandle <= 0) {
+            _state.update { it.copy(errorMessage = "请先打开一个目标存档，再从搬家库摆放粘贴。") }
+            return
+        }
+        val camCx = floor(s.cameraX / 16f).toInt()
+        val camCz = floor(s.cameraZ / 16f).toInt()
+        val activeCrop = cropOverride ?: clip.crop
+        val isCroppedXZ = activeCrop.minX != 0 || activeCrop.maxX != clip.widthBlocks - 1 ||
+            activeCrop.minZ != 0 || activeCrop.maxZ != clip.depthBlocks - 1
+        _state.update {
+            it.copy(
+                screen = AppScreen.WORKBENCH,
+                showStashSheet = false,
+                workbenchMode = WorkbenchMode.PastePlace,
+                inspectedBlock = null,
+                selectedStructurePin = null,
+                pastePlacement = PastePlacementState(
+                    clip = clip,
+                    crop = activeCrop,
+                    targetChunkX = camCx,
+                    targetChunkZ = camCz,
+                    ignoreAir = isCroppedXZ,
+                    cutSource = cutSourceFlag,
+                    alignToChunk = !isCroppedXZ,
+                ),
+            )
+        }
+    }
+
+    fun updatePastePlacement(transform: (PastePlacementState) -> PastePlacementState) {
+        _state.update { s ->
+            val cur = s.pastePlacement ?: return@update s
+            s.copy(pastePlacement = transform(cur))
+        }
+    }
+
+    fun executePastePlacement() {
+        val s = _state.value
+        val handle = s.sessionHandle
+        val placement = s.pastePlacement ?: return
+        if (handle <= 0) return
+
+        val opts = PasteOptionsDto(
+            dstCx = placement.targetChunkX,
+            dstCz = placement.targetChunkZ,
+            dstDim = s.currentDimension,
+            yOffset = placement.yOffset,
+            blockOffsetX = if (placement.alignToChunk) 0 else placement.blockOffsetX,
+            blockOffsetZ = if (placement.alignToChunk) 0 else placement.blockOffsetZ,
+            crop = placement.crop,
+            ignoreAir = placement.ignoreAir,
+            copyBiomes = placement.copyBiomes,
+            includeEntities = placement.includeEntities,
+            includeBlockEntities = placement.includeBlockEntities,
+            cutSource = placement.cutSource,
+        )
+
+        runBusy("正在无损迁移建筑与重映射实体坐标...") {
+            val report = NativeWorldBridge.pasteClipIntoWorld(handle, placement.clip.filePath, opts)
+            clearTileCacheAndJobs()
+            refreshSessionSummarySync(handle)
+            _state.update { cur ->
+                cur.copy(
+                    screen = AppScreen.WORKBENCH,
+                    workbenchMode = WorkbenchMode.Browse,
+                    pastePlacement = null,
+                    chunkSelection = null,
+                    tileRevision = cur.tileRevision + 1,
+                    toastMessage = buildString {
+                        append("迁移完成（${report.mode}）：写入 ${report.chunksWritten} 区块")
+                        if (report.blockEntitiesCopied > 0) append(" · ${report.blockEntitiesCopied} 容器")
+                        if (report.actorsCopied > 0) append(" · ${report.actorsCopied} 实体")
+                        if (report.sourceChunksCleared > 0) append(" · 已清理原址 ${report.sourceChunksCleared} 区块")
+                        append("（可撤销，点击顶部保存生效）")
+                    },
+                )
+            }
+            reloadMarkers()
+        }
+    }
+
+    fun deleteStashClip(clip: ClipMeta) {
+        viewModelScope.launch(Dispatchers.IO) {
+            stashRepo.deleteClip(clip.filePath)
+            val list = stashRepo.listClips()
+            _state.update { s ->
+                val clearPaste = s.pastePlacement?.clip?.clipId == clip.clipId
+                s.copy(
+                    buildingStash = list,
+                    pastePlacement = if (clearPaste) null else s.pastePlacement,
+                    workbenchMode = if (clearPaste) WorkbenchMode.Browse else s.workbenchMode,
+                    toastMessage = "已从搬家库删除「${clip.name}」",
+                )
+            }
+        }
+    }
+
+    private fun preferred3dTier(): VoxelRenderTier {
+        val id = _state.value.appPreferences.default3dRenderTier
+        return VoxelRenderTier.entries.firstOrNull { it.nativeId == id } ?: VoxelRenderTier.FANCY_TRANSPARENT
+    }
+
+    fun openVoxelPreviewForSelection() {
+        val s = _state.value
+        val sel = s.chunkSelection?.normalized() ?: return
+        if (s.sessionHandle <= 0) return
+        if (sel.totalChunks > 64) {
+            _state.update {
+                it.copy(errorMessage = "3D 沙盘预览单次最多支持 64 个区块（8×8），请缩小选区后再预览（整区块搬运本身仍支持最多 16×16 区块）。")
+            }
+            return
+        }
+        val dim = s.currentDimension
+        val dimMinY = if (dim == 0) -64 else 0
+        val dimMaxY = when (dim) {
+            1 -> 127
+            2 -> 255
+            else -> 319
+        }
+        val source = VoxelPreviewSource.WorldChunks(
+            minCx = sel.minChunkX,
+            maxCx = sel.maxChunkX,
+            minCz = sel.minChunkZ,
+            maxCz = sel.maxChunkZ,
+            dim = dim,
+            title = "选区 ${sel.widthChunks}×${sel.depthChunks} 区块",
+        )
+        val tier = preferred3dTier()
+        _state.update {
+            it.copy(
+                screen = AppScreen.VOXEL_PREVIEW,
+                voxelPreview = VoxelPreviewState(
+                    source = source,
+                    renderTier = tier,
+                    loading = true,
+                    dimMinY = dimMinY,
+                    dimMaxY = dimMaxY,
+                    widthBlocks = sel.widthBlocks,
+                    depthBlocks = sel.depthBlocks,
+                    returnScreen = AppScreen.WORKBENCH,
+                ),
+            )
+        }
+        rebuildVoxelMeshAsync(source, tier, preserveExistingCrop = false)
+    }
+
+    fun openVoxelPreviewForClip(clip: ClipMeta, fromPasteMode: Boolean = false) {
+        val s = _state.value
+        val returnScreen = if (s.sessionHandle > 0 && s.screen != AppScreen.HOME) AppScreen.WORKBENCH else AppScreen.HOME
+        val source = VoxelPreviewSource.StashClip(clip = clip, fromPasteMode = fromPasteMode)
+        val tier = preferred3dTier()
+        val initialCrop = if (fromPasteMode) s.pastePlacement?.crop ?: clip.crop else clip.crop
+        val fullCrop = CropBoxDto(
+            minX = 0,
+            maxX = clip.widthBlocks - 1,
+            minY = clip.minY,
+            maxY = clip.maxY,
+            minZ = 0,
+            maxZ = clip.depthBlocks - 1,
+        )
+        _state.update {
+            it.copy(
+                screen = AppScreen.VOXEL_PREVIEW,
+                showStashSheet = false,
+                voxelPreview = VoxelPreviewState(
+                    source = source,
+                    renderTier = tier,
+                    loading = true,
+                    crop = initialCrop,
+                    defaultFullCrop = fullCrop,
+                    dimMinY = clip.dimMinY,
+                    dimMaxY = clip.dimMaxY,
+                    widthBlocks = clip.widthBlocks,
+                    depthBlocks = clip.depthBlocks,
+                    returnScreen = returnScreen,
+                ),
+            )
+        }
+        rebuildVoxelMeshAsync(source, tier, preserveExistingCrop = true)
+    }
+
+    fun setVoxelRenderTier(tier: VoxelRenderTier) {
+        val vp = _state.value.voxelPreview ?: return
+        if (vp.renderTier == tier && vp.mesh != null) return
+        settingsRepo.update { it.copy(default3dRenderTier = tier.nativeId) }
+        _state.update {
+            it.copy(voxelPreview = vp.copy(renderTier = tier, loading = true, error = null))
+        }
+        rebuildVoxelMeshAsync(vp.source, tier, preserveExistingCrop = true)
+    }
+
+    private fun rebuildVoxelMeshAsync(
+        source: VoxelPreviewSource,
+        tier: VoxelRenderTier,
+        preserveExistingCrop: Boolean,
+    ) {
+        meshBuildJob?.cancel()
+        val handle = _state.value.sessionHandle
+        meshBuildJob = viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val rawBytes = when (source) {
+                    is VoxelPreviewSource.WorldChunks -> {
+                        if (handle <= 0) throw IllegalStateException("存档会话已关闭")
+                        NativeWorldBridge.buildWorldMesh3d(
+                            handle = handle,
+                            minCx = source.minCx,
+                            maxCx = source.maxCx,
+                            minCz = source.minCz,
+                            maxCz = source.maxCz,
+                            dimId = source.dim,
+                            renderTier = tier.nativeId,
+                        )
+                    }
+                    is VoxelPreviewSource.StashClip -> {
+                        NativeWorldBridge.buildClipMesh3d(source.clip.filePath, tier.nativeId)
+                    }
+                }
+                VoxelMeshData.parse(rawBytes)
+            }.onSuccess { mesh ->
+                _state.update { s ->
+                    val cur = s.voxelPreview ?: return@update s
+                    val full = CropBoxDto(
+                        minX = 0,
+                        maxX = (mesh.widthBlocks - 1).coerceAtLeast(0),
+                        minY = mesh.minY,
+                        maxY = mesh.maxY.coerceAtLeast(mesh.minY),
+                        minZ = 0,
+                        maxZ = (mesh.depthBlocks - 1).coerceAtLeast(0),
+                    )
+                    val chosenCrop = if (preserveExistingCrop && cur.crop != null) cur.crop else full
+                    s.copy(
+                        voxelPreview = cur.copy(
+                            loading = false,
+                            error = null,
+                            mesh = mesh,
+                            meshRevision = cur.meshRevision + 1,
+                            crop = chosenCrop,
+                            defaultFullCrop = full,
+                            widthBlocks = mesh.widthBlocks,
+                            depthBlocks = mesh.depthBlocks,
+                        )
+                    )
+                }
+            }.onFailure { e ->
+                if (e is CancellationException) throw e
+                _state.update { s ->
+                    val cur = s.voxelPreview ?: return@update s
+                    s.copy(voxelPreview = cur.copy(loading = false, error = e.message ?: "3D 网格构建失败"))
+                }
+            }
+        }
+    }
+
+    fun updateVoxelCrop(crop: CropBoxDto) {
+        _state.update { s ->
+            val cur = s.voxelPreview ?: return@update s
+            s.copy(voxelPreview = cur.copy(crop = crop))
+        }
+    }
+
+    fun autoTightenVoxelCrop() {
+        _state.update { s ->
+            val cur = s.voxelPreview ?: return@update s
+            val tight = cur.mesh?.autoTightCrop ?: return@update s
+            s.copy(voxelPreview = cur.copy(crop = tight))
+        }
+    }
+
+    fun resetVoxelCrop() {
+        _state.update { s ->
+            val cur = s.voxelPreview ?: return@update s
+            val full = cur.defaultFullCrop ?: return@update s
+            s.copy(voxelPreview = cur.copy(crop = full))
+        }
+    }
+
+    fun saveVoxelCropAndAction(
+        customName: String,
+        enterPasteMode: Boolean,
+        closeAfterSave: Boolean = false,
+    ) {
+        val s = _state.value
+        val vp = s.voxelPreview ?: return
+        val crop = vp.crop ?: return
+        when (val src = vp.source) {
+            is VoxelPreviewSource.WorldChunks -> {
+                _state.update {
+                    it.copy(
+                        chunkSelection = ChunkSelectionRect(src.minCx, src.maxCx, src.minCz, src.maxCz)
+                    )
+                }
+                captureSelectionToStash(
+                    name = customName.ifBlank { src.title },
+                    cropOverride = crop,
+                    enterPasteAfter = enterPasteMode,
+                    cutSourceFlag = false,
+                )
+            }
+            is VoxelPreviewSource.StashClip -> {
+                runBusy("正在保存自由裁剪范围...") {
+                    val updated = stashRepo.updateClipCrop(
+                        clipPath = src.clip.filePath,
+                        crop = crop,
+                        newName = customName.trim(),
+                    )
+                    val list = stashRepo.listClips()
+                    _state.update { cur ->
+                        val nextPaste = cur.pastePlacement?.let { p ->
+                            if (p.clip.clipId == updated.clipId) {
+                                p.copy(clip = updated, crop = updated.crop)
+                            } else {
+                                p
+                            }
+                        }
+                        cur.copy(
+                            buildingStash = list,
+                            pastePlacement = nextPaste,
+                            voxelPreview = cur.voxelPreview?.copy(
+                                source = src.copy(clip = updated),
+                                crop = updated.crop,
+                            ),
+                            toastMessage = "已更新「${updated.name}」的自由裁剪范围 (${updated.crop.sizeX}×${updated.crop.sizeY}×${updated.crop.sizeZ})",
+                        )
+                    }
+                    if (enterPasteMode) {
+                        withContext(Dispatchers.Main) {
+                            startPasteFromClip(updated, cropOverride = updated.crop)
+                        }
+                    } else if (closeAfterSave) {
+                        withContext(Dispatchers.Main) {
+                            closeVoxelPreview()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Persists the active 3D crop bounds onto the clip currently being placed and executes paste directly.
+     */
+    fun applyVoxelCropAndExecutePaste() {
+        val s = _state.value
+        val vp = s.voxelPreview ?: return
+        val crop = vp.crop ?: return
+        val src = vp.source as? VoxelPreviewSource.StashClip ?: return
+        if (s.sessionHandle <= 0 || s.pastePlacement == null) return
+
+        runBusy("正在保存裁剪范围并准备粘贴...") {
+            val updated = stashRepo.updateClipCrop(
+                clipPath = src.clip.filePath,
+                crop = crop,
+                newName = "",
+            )
+            val list = stashRepo.listClips()
+            _state.update { cur ->
+                val nextPaste = cur.pastePlacement?.copy(clip = updated, crop = updated.crop)
+                cur.copy(
+                    buildingStash = list,
+                    pastePlacement = nextPaste,
+                    voxelPreview = cur.voxelPreview?.copy(
+                        source = src.copy(clip = updated),
+                        crop = updated.crop,
+                    ),
+                )
+            }
+            withContext(Dispatchers.Main) {
+                executePastePlacement()
+            }
+        }
+    }
+
+    fun closeVoxelPreview() {
+        meshBuildJob?.cancel()
+        _state.update { s ->
+            val target = s.voxelPreview?.returnScreen ?: AppScreen.WORKBENCH
+            val safeTarget = if (target == AppScreen.WORKBENCH && s.sessionHandle <= 0) AppScreen.HOME else target
+            s.copy(screen = safeTarget)
+        }
+    }
+
     private fun refreshSessionSummarySync(handle: Long) {
         val summary = NativeWorldBridge.getWorldSummary(handle)
         val players = NativeWorldBridge.listPlayers(handle)
@@ -1513,19 +2044,24 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun runBusy(label: String, block: suspend () -> Unit) {
         viewModelScope.launch {
+            activeBusyCount.incrementAndGet()
             _state.update { it.copy(busyMessage = label, errorMessage = null) }
             try {
                 withContext(Dispatchers.IO) { block() }
             } catch (t: Throwable) {
                 _state.update { it.copy(errorMessage = t.message ?: t.javaClass.simpleName) }
             } finally {
-                _state.update { it.copy(busyMessage = null) }
+                if (activeBusyCount.decrementAndGet() <= 0) {
+                    activeBusyCount.set(0)
+                    _state.update { it.copy(busyMessage = null) }
+                }
             }
         }
     }
 
     override fun onCleared() {
         super.onCleared()
+        meshBuildJob?.cancel()
         clearSeedBiomeTileCacheAndJobs()
         closeWorldInternal()
         rootClient.disconnect()

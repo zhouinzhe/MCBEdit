@@ -186,3 +186,69 @@ data class StructureLocation(
     @SerialName("biome_status") val biomeStatus: String = "unexplored",
     @SerialName("biome_name") val biomeName: String? = null,
 )
+
+@Serializable
+data class CropBoxDto(
+    @SerialName("min_x") val minX: Int,
+    @SerialName("max_x") val maxX: Int,
+    @SerialName("min_y") val minY: Int,
+    @SerialName("max_y") val maxY: Int,
+    @SerialName("min_z") val minZ: Int,
+    @SerialName("max_z") val maxZ: Int,
+) {
+    val sizeX: Int get() = (maxX - minX + 1).coerceAtLeast(1)
+    val sizeY: Int get() = (maxY - minY + 1).coerceAtLeast(1)
+    val sizeZ: Int get() = (maxZ - minZ + 1).coerceAtLeast(1)
+}
+
+@Serializable
+data class ClipMeta(
+    @SerialName("clip_id") val clipId: String,
+    val name: String,
+    @SerialName("source_world_name") val sourceWorldName: String,
+    @SerialName("source_world_dir") val sourceWorldDir: String,
+    @SerialName("source_dim") val sourceDim: Int,
+    @SerialName("origin_cx") val originCx: Int,
+    @SerialName("origin_cz") val originCz: Int,
+    @SerialName("width_chunks") val widthChunks: Int,
+    @SerialName("depth_chunks") val depthChunks: Int,
+    @SerialName("min_y") val minY: Int,
+    @SerialName("max_y") val maxY: Int,
+    @SerialName("dim_min_y") val dimMinY: Int,
+    @SerialName("dim_max_y") val dimMaxY: Int,
+    val crop: CropBoxDto,
+    @SerialName("chunk_count") val chunkCount: Int,
+    @SerialName("block_entity_count") val blockEntityCount: Int,
+    @SerialName("actor_count") val actorCount: Int,
+    @SerialName("created_at_ms") val createdAtMs: Long,
+    @SerialName("file_path") val filePath: String = "",
+) {
+    val widthBlocks: Int get() = (widthChunks * 16).coerceAtLeast(16)
+    val depthBlocks: Int get() = (depthChunks * 16).coerceAtLeast(16)
+}
+
+@Serializable
+data class PasteOptionsDto(
+    @SerialName("dst_cx") val dstCx: Int,
+    @SerialName("dst_cz") val dstCz: Int,
+    @SerialName("dst_dim") val dstDim: Int,
+    @SerialName("y_offset") val yOffset: Int = 0,
+    @SerialName("block_offset_x") val blockOffsetX: Int = 0,
+    @SerialName("block_offset_z") val blockOffsetZ: Int = 0,
+    val crop: CropBoxDto? = null,
+    @SerialName("ignore_air") val ignoreAir: Boolean = false,
+    @SerialName("copy_biomes") val copyBiomes: Boolean = false,
+    @SerialName("include_entities") val includeEntities: Boolean = true,
+    @SerialName("include_block_entities") val includeBlockEntities: Boolean = true,
+    @SerialName("cut_source") val cutSource: Boolean = false,
+)
+
+@Serializable
+data class PasteReport(
+    val mode: String,
+    @SerialName("chunks_written") val chunksWritten: Int,
+    @SerialName("subchunks_written") val subchunksWritten: Int,
+    @SerialName("block_entities_copied") val blockEntitiesCopied: Int,
+    @SerialName("actors_copied") val actorsCopied: Int,
+    @SerialName("source_chunks_cleared") val sourceChunksCleared: Int = 0,
+)

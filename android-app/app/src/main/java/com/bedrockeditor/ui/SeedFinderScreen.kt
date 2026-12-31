@@ -72,6 +72,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -331,10 +332,11 @@ fun SeedFinderScreen(
     val context = LocalContext.current
     val hasOpenWorld = state.sessionHandle > 0
 
-    var seedText by remember(state.seedQueryText) { mutableStateOf(state.seedQueryText) }
-    var dim by remember(state.seedQueryDim) { mutableIntStateOf(state.seedQueryDim) }
-    var mapCenterX by remember(state.seedQueryCenterX) { mutableFloatStateOf(state.seedQueryCenterX.toFloat()) }
-    var mapCenterZ by remember(state.seedQueryCenterZ) { mutableFloatStateOf(state.seedQueryCenterZ.toFloat()) }
+    // Keep local interactive camera/query state decoupled from search result echo so panning never rubber-bands
+    var seedText by remember { mutableStateOf(state.seedQueryText) }
+    var dim by remember { mutableIntStateOf(state.seedQueryDim) }
+    var mapCenterX by remember { mutableFloatStateOf(state.seedQueryCenterX.toFloat()) }
+    var mapCenterZ by remember { mutableFloatStateOf(state.seedQueryCenterZ.toFloat()) }
     // Default scale ~0.085 px/block: shows ~5000 blocks across a phone screen with full offline biome tiles
     var pixelsPerBlock by remember { mutableFloatStateOf(0.085f) }
     var canvasSize by remember { mutableStateOf(IntSize(1, 1)) }
@@ -344,13 +346,13 @@ fun SeedFinderScreen(
     var selectedPin by remember { mutableStateOf<StructureLocation?>(null) }
     var showJumpDialog by remember { mutableStateOf(false) }
 
-    var selectedIds by remember(state.selectedStructureIds, dim) {
+    var selectedIds by remember {
         val forDim = state.selectedStructureIds.filter { id ->
-            allStructureTypes.any { it.id == id && it.dimension == dim }
+            allStructureTypes.any { it.id == id && it.dimension == state.seedQueryDim }
         }.toSet()
         mutableStateOf(
             forDim.ifEmpty {
-                allStructureTypes.filter { it.dimension == dim && it.defaultSelected }.map { it.id }.toSet()
+                allStructureTypes.filter { it.dimension == state.seedQueryDim && it.defaultSelected }.map { it.id }.toSet()
             }
         )
     }
@@ -382,7 +384,11 @@ fun SeedFinderScreen(
         selectedIds,
     ) {
         val clean = seedText.trim()
-        if (clean.isEmpty() || selectedIds.isEmpty()) return@LaunchedEffect
+        if (clean.isEmpty() || selectedIds.isEmpty()) {
+            selectedPin = null
+            vm.clearSeedResults()
+            return@LaunchedEffect
+        }
         delay(200)
         vm.runSeedStructureSearch(
             seed = clean,
@@ -849,15 +855,13 @@ private fun NativeSeedMapLayerCanvas(
         }
     }
 
-    // Keep latest values for gesture handlers without resetting pointerInput
-    val latestCenterX = remember { mutableFloatStateOf(centerX) }
-    val latestCenterZ = remember { mutableFloatStateOf(centerZ) }
-    val latestPpb = remember { mutableFloatStateOf(pixelsPerBlock) }
-    val latestResults = remember { mutableStateOf(results) }
-    latestCenterX.floatValue = centerX
-    latestCenterZ.floatValue = centerZ
-    latestPpb.floatValue = pixelsPerBlock
-    latestResults.value = results
+    // Keep latest values for gesture handlers safely via rememberUpdatedState
+    val latestCenterX = rememberUpdatedState(centerX)
+    val latestCenterZ = rememberUpdatedState(centerZ)
+    val latestPpb = rememberUpdatedState(pixelsPerBlock)
+    val latestResults = rememberUpdatedState(results)
+    val latestOnTransform = rememberUpdatedState(onTransform)
+    val latestOnSelectPin = rememberUpdatedState(onSelectPin)
 
     Canvas(
         modifier = Modifier
@@ -868,20 +872,27 @@ private fun NativeSeedMapLayerCanvas(
                 onCanvasSizeChanged(it)
             }
             .pointerInput(Unit) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    val nextPpb = (latestPpb.floatValue * zoom).coerceIn(0.015f, 2.5f)
-                    val nextX = latestCenterX.floatValue - pan.x / nextPpb
-                    val nextZ = latestCenterZ.floatValue - pan.y / nextPpb
-                    onTransform(nextX, nextZ, nextPpb)
+                detectTransformGestures { centroid, pan, zoom, _ ->
+                    val oldPpb = latestPpb.value
+                    val nextPpb = (oldPpb * zoom).coerceIn(0.015f, 2.5f)
+                    val hw = localSize.width / 2f
+                    val hh = localSize.height / 2f
+                    val focusDx = centroid.x - hw
+                    val focusDy = centroid.y - hh
+                    val worldUnderX = latestCenterX.value + focusDx / oldPpb
+                    val worldUnderZ = latestCenterZ.value + focusDy / oldPpb
+                    val nextX = worldUnderX - (focusDx + pan.x) / nextPpb
+                    val nextZ = worldUnderZ - (focusDy + pan.y) / nextPpb
+                    latestOnTransform.value(nextX, nextZ, nextPpb)
                 }
             }
             .pointerInput(densityPx) {
                 detectTapGestures { offset ->
                     val hw = localSize.width / 2f
                     val hh = localSize.height / 2f
-                    val cx = latestCenterX.floatValue
-                    val cz = latestCenterZ.floatValue
-                    val ppb = latestPpb.floatValue
+                    val cx = latestCenterX.value
+                    val cz = latestCenterZ.value
+                    val ppb = latestPpb.value
                     val hitRadiusPx = 30f * densityPx
 
                     var closest: StructureLocation? = null
@@ -895,7 +906,7 @@ private fun NativeSeedMapLayerCanvas(
                             closest = loc
                         }
                     }
-                    onSelectPin(closest)
+                    latestOnSelectPin.value(closest)
                 }
             },
     ) {
@@ -1239,7 +1250,7 @@ internal fun StructurePinPopupCard(
                         )
                     }
                 }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                IconButton(onClick = onDismiss) {
                     Icon(Icons.Default.Close, contentDescription = "关闭", modifier = Modifier.size(18.dp))
                 }
             }

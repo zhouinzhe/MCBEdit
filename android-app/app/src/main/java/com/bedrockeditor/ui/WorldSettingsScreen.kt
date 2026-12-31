@@ -19,7 +19,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -32,6 +35,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -57,25 +61,69 @@ fun WorldSettingsScreen(
     var spawnY by remember(ws) { mutableStateOf(ws.spawnY.toString()) }
     var spawnZ by remember(ws) { mutableStateOf(ws.spawnZ.toString()) }
     var tickSpeed by remember(ws) { mutableStateOf(ws.randomTickSpeed.toString()) }
+    var showDiscardDialog by remember { mutableStateOf(false) }
+
+    val parsedSeed = draft.seed.trim().toLongOrNull()
+    val parsedSpawnX = spawnX.trim().toIntOrNull()
+    val parsedSpawnY = spawnY.trim().toIntOrNull()
+    val parsedSpawnZ = spawnZ.trim().toIntOrNull()
+    val parsedTime = draft.time.trim().toLongOrNull()
+    val parsedTickSpeed = tickSpeed.trim().toIntOrNull()
+
+    val seedError = parsedSeed == null
+    val spawnXError = parsedSpawnX == null
+    val spawnYError = parsedSpawnY == null
+    val spawnZError = parsedSpawnZ == null
+    val timeError = parsedTime == null || parsedTime < 0L
+    val tickSpeedError = parsedTickSpeed == null || parsedTickSpeed < 0
+    val hasValidationError = seedError || spawnXError || spawnYError || spawnZError || timeError || tickSpeedError
+
+    val isDirty = draft != ws ||
+        spawnX.trim() != ws.spawnX.toString() ||
+        spawnY.trim() != ws.spawnY.toString() ||
+        spawnZ.trim() != ws.spawnZ.toString() ||
+        tickSpeed.trim() != ws.randomTickSpeed.toString()
+
+    val requestLeave = {
+        if (isDirty) {
+            showDiscardDialog = true
+        } else {
+            vm.navigateTo(AppScreen.WORKBENCH)
+        }
+    }
 
     BackHandler {
-        vm.navigateTo(AppScreen.WORKBENCH)
+        if (showDiscardDialog) {
+            showDiscardDialog = false
+        } else {
+            requestLeave()
+        }
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = { vm.navigateTo(AppScreen.WORKBENCH) }) {
+                    IconButton(onClick = requestLeave) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回地图")
                     }
                 },
                 title = { Text("世界设置 (level.dat)") },
                 actions = {
                     FilledTonalButton(
+                        enabled = !hasValidationError,
                         onClick = {
-                            vm.saveWorldSettingsEdit(draft)
-                            vm.navigateTo(AppScreen.WORKBENCH)
+                            val validated = draft.copy(
+                                seed = parsedSeed.toString(),
+                                time = parsedTime.toString(),
+                                spawnX = parsedSpawnX ?: draft.spawnX,
+                                spawnY = parsedSpawnY ?: draft.spawnY,
+                                spawnZ = parsedSpawnZ ?: draft.spawnZ,
+                                randomTickSpeed = parsedTickSpeed ?: draft.randomTickSpeed,
+                            )
+                            vm.saveWorldSettingsEdit(validated) {
+                                vm.navigateTo(AppScreen.WORKBENCH)
+                            }
                         },
                         modifier = Modifier.padding(end = 8.dp),
                     ) {
@@ -109,6 +157,12 @@ fun WorldSettingsScreen(
                         value = draft.seed,
                         onValueChange = { draft = draft.copy(seed = it) },
                         label = { Text("世界种子 (RandomSeed)") },
+                        isError = seedError,
+                        supportingText = if (seedError) {
+                            { Text("请输入有效的 64 位整数种子") }
+                        } else {
+                            null
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -158,6 +212,12 @@ fun WorldSettingsScreen(
                                 it.trim().toIntOrNull()?.let { v -> draft = draft.copy(spawnX = v) }
                             },
                             label = { Text("Spawn X") },
+                            isError = spawnXError,
+                            supportingText = if (spawnXError) {
+                                { Text("整数") }
+                            } else {
+                                null
+                            },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
@@ -168,6 +228,12 @@ fun WorldSettingsScreen(
                                 it.trim().toIntOrNull()?.let { v -> draft = draft.copy(spawnY = v) }
                             },
                             label = { Text("Spawn Y") },
+                            isError = spawnYError,
+                            supportingText = if (spawnYError) {
+                                { Text("整数") }
+                            } else {
+                                null
+                            },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
@@ -178,6 +244,12 @@ fun WorldSettingsScreen(
                                 it.trim().toIntOrNull()?.let { v -> draft = draft.copy(spawnZ = v) }
                             },
                             label = { Text("Spawn Z") },
+                            isError = spawnZError,
+                            supportingText = if (spawnZError) {
+                                { Text("整数") }
+                            } else {
+                                null
+                            },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
@@ -193,6 +265,12 @@ fun WorldSettingsScreen(
                         value = draft.time,
                         onValueChange = { draft = draft.copy(time = it) },
                         label = { Text("世界时间 (Ticks)") },
+                        isError = timeError,
+                        supportingText = if (timeError) {
+                            { Text("请输入非负整数 Ticks") }
+                        } else {
+                            null
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -256,10 +334,16 @@ fun WorldSettingsScreen(
                             it.trim().toIntOrNull()?.let { v -> draft = draft.copy(randomTickSpeed = v) }
                         },
                         label = { Text("随机刻速度 (randomtickspeed，默认 1)") },
+                        isError = tickSpeedError,
+                        supportingText = if (tickSpeedError) {
+                            { Text("请输入非负整数（推荐默认值 1）") }
+                        } else {
+                            null
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                     )
-                    val tickVal = tickSpeed.trim().toIntOrNull() ?: draft.randomTickSpeed
+                    val tickVal = parsedTickSpeed ?: draft.randomTickSpeed
                     if (showWarnings || tickVal > 10 || tickVal < 0) {
                         DangerWarningBanner(
                             title = if (tickVal > 100 || tickVal < 0) "高危：随机刻速度异常！" else "随机刻速度性能提示",
@@ -271,6 +355,30 @@ fun WorldSettingsScreen(
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            title = { Text("放弃未保存的世界设置？") },
+            text = { Text("当前页面有尚未应用的修改。直接返回将丢弃这些更改。") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        showDiscardDialog = false
+                        vm.navigateTo(AppScreen.WORKBENCH)
+                    },
+                ) {
+                    Text("放弃修改")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardDialog = false }) {
+                    Text("继续编辑")
+                }
+            },
+        )
     }
 }
 

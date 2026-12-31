@@ -1,0 +1,9 @@
+[package]
+name = "mcbe-mesh"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mcbe-render = { path = "../mcbe-render" }
+mcbe-world = { path = "../mcbe-world" }
+rayon.workspace = true

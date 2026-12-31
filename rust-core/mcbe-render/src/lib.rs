@@ -137,6 +137,32 @@ impl TileRenderer {
         dim: Dimension,
         opts: RenderOptions,
     ) -> mcbe_world::Result<Vec<u32>> {
+        self.render_tile_lod_with_overlay(
+            db,
+            None,
+            generated_chunks,
+            seed_biome_gen,
+            tile_x,
+            tile_z,
+            lod,
+            dim,
+            opts,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_tile_lod_with_overlay(
+        &self,
+        db: &LevelDb,
+        pending_kv: Option<&std::collections::BTreeMap<Vec<u8>, Option<Vec<u8>>>>,
+        generated_chunks: Option<&HashSet<(i32, i32)>>,
+        seed_biome_gen: Option<&BiomeGenerator>,
+        tile_x: i32,
+        tile_z: i32,
+        lod: u8,
+        dim: Dimension,
+        opts: RenderOptions,
+    ) -> mcbe_world::Result<Vec<u32>> {
         let lod = lod.min(2);
         let cache_key = TileCacheKey {
             tile_x,
@@ -177,8 +203,9 @@ impl TileRenderer {
                         return None;
                     }
                 }
-                match ChunkSurfaceSummary::decode_with_options(
+                match ChunkSurfaceSummary::decode_with_overlay(
                     db,
+                    pending_kv,
                     cx,
                     cz,
                     dim,

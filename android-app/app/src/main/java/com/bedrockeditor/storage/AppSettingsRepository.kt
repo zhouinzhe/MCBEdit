@@ -35,6 +35,7 @@ data class AppPreferences(
     val defaultShowSeedBiomes: Boolean = true,
     val defaultShowSeedLayer: Boolean = true,
     val tileCacheSize: Int = 512,
+    val default3dRenderTier: Int = 2,
 
     // Seed Map & ChunkBase
     val defaultSeedMapMode: SeedMapMode = SeedMapMode.NATIVE_LAYER,
@@ -73,6 +74,7 @@ class AppSettingsRepository(context: Context) {
         defaultShowSeedBiomes = prefs.getBoolean("default_seed_biomes", true),
         defaultShowSeedLayer = prefs.getBoolean("default_seed_layer", true),
         tileCacheSize = prefs.getInt("tile_cache_size", 512).coerceIn(128, 1024),
+        default3dRenderTier = prefs.getInt("default_3d_render_tier", 2).coerceIn(0, 2),
         defaultSeedMapMode = SeedMapMode.fromKey(prefs.getString("seed_map_mode", SeedMapMode.NATIVE_LAYER.key)),
         chunkBasePlatform = prefs.getString("chunkbase_platform", "bedrock_1_21_60") ?: "bedrock_1_21_60",
         defaultSeedScanRadius = prefs.getInt("seed_scan_radius", 3000).coerceIn(1500, 12000),
@@ -94,6 +96,7 @@ class AppSettingsRepository(context: Context) {
             .putBoolean("default_seed_biomes", next.defaultShowSeedBiomes)
             .putBoolean("default_seed_layer", next.defaultShowSeedLayer)
             .putInt("tile_cache_size", next.tileCacheSize)
+            .putInt("default_3d_render_tier", next.default3dRenderTier.coerceIn(0, 2))
             .putString("seed_map_mode", next.defaultSeedMapMode.key)
             .putString("chunkbase_platform", next.chunkBasePlatform)
             .putInt("seed_scan_radius", next.defaultSeedScanRadius)

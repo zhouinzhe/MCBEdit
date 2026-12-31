@@ -6,6 +6,7 @@ pub mod inventory;
 pub mod keys;
 pub mod seed_finder;
 pub mod session;
+pub mod transfer;
 pub mod world_settings;
 
 pub use error::{Result, WorldError};

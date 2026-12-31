@@ -12,6 +12,7 @@ mcbe-leveldb = { path = "../mcbe-leveldb" }
 mcbe-nbt = { path = "../mcbe-nbt" }
 mcbe-world = { path = "../mcbe-world" }
 mcbe-render = { path = "../mcbe-render" }
+mcbe-mesh = { path = "../mcbe-mesh" }
 jni.workspace = true
 serde.workspace = true
 serde_json.workspace = true

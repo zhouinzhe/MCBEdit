@@ -4,8 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+flate2.workspace = true
 mcbe-cubiomes = { path = "../mcbe-cubiomes" }
 mcbe-leveldb = { path = "../mcbe-leveldb" }
 mcbe-nbt = { path = "../mcbe-nbt" }
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true

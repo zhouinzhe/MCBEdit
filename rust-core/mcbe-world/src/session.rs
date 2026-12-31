@@ -156,8 +156,50 @@ impl WorldSession {
         &self.db
     }
 
+    pub fn pending_kv(&self) -> &BTreeMap<Vec<u8>, Option<Vec<u8>>> {
+        &self.pending_kv
+    }
+
     pub fn world_dir(&self) -> &Path {
         &self.world_dir
+    }
+
+    pub(crate) fn push_undo_snapshot(&mut self) {
+        self.push_undo();
+    }
+
+    pub(crate) fn set_pending_kv(&mut self, key: Vec<u8>, val: Option<Vec<u8>>) {
+        self.pending_kv.insert(key, val);
+    }
+
+    pub(crate) fn mark_chunk_indexed(&mut self, dim: Dimension, cx: i32, cz: i32) {
+        self.chunk_index.entry(dim).or_default().insert((cx, cz));
+    }
+
+    pub(crate) fn unmark_chunk_indexed(&mut self, dim: Dimension, cx: i32, cz: i32) {
+        if let Some(set) = self.chunk_index.get_mut(&dim) {
+            set.remove(&(cx, cz));
+        }
+    }
+
+    fn rebuild_effective_chunk_index(&mut self) {
+        let mut idx = Self::build_chunk_index(&self.db);
+        for (k, v_opt) in &self.pending_kv {
+            if let Some(p) = parse_chunk_key(k) {
+                if matches!(
+                    p.tag,
+                    chunk_tag::SUBCHUNK_PREFIX
+                        | chunk_tag::VERSION
+                        | chunk_tag::DATA_3D
+                        | chunk_tag::DATA_2D
+                ) {
+                    if v_opt.is_some() {
+                        idx.entry(p.dim).or_default().insert((p.cx, p.cz));
+                    }
+                }
+            }
+        }
+        self.chunk_index = idx;
     }
 
     pub fn is_chunk_pending_deleted(&self, cx: i32, cz: i32, dim: Dimension) -> bool {
@@ -193,6 +235,7 @@ impl WorldSession {
         self.level_dat = prev.level_dat;
         self.level_dat_dirty = prev.level_dat_dirty;
         self.pending_kv = prev.pending_kv;
+        self.rebuild_effective_chunk_index();
         true
     }
 
@@ -208,6 +251,7 @@ impl WorldSession {
         self.level_dat = next.level_dat;
         self.level_dat_dirty = next.level_dat_dirty;
         self.pending_kv = next.pending_kv;
+        self.rebuild_effective_chunk_index();
         true
     }
 
@@ -307,7 +351,15 @@ impl WorldSession {
         let summary_opt = if self.is_chunk_pending_deleted(cx, cz, dim) {
             None
         } else {
-            ChunkSurfaceSummary::decode_from_db(&self.db, cx, cz, dim)?
+            ChunkSurfaceSummary::decode_with_overlay(
+                &self.db,
+                Some(&self.pending_kv),
+                cx,
+                cz,
+                dim,
+                1,
+                true,
+            )?
         };
 
         let (generated, surface_block, surface_y, biome_id, biome_label) = match summary_opt {

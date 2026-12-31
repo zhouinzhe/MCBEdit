@@ -228,6 +228,7 @@ dependencies = [
  "jni",
  "log",
  "mcbe-leveldb",
+ "mcbe-mesh",
  "mcbe-nbt",
  "mcbe-render",
  "mcbe-world",
@@ -243,6 +244,15 @@ dependencies = [
  "lru",
  "snap",
  "thiserror 2.0.27",
+]
+
+[[package]]
+name = "mcbe-mesh"
+version = "0.1.0"
+dependencies = [
+ "mcbe-render",
+ "mcbe-world",
+ "rayon",
 ]
 
 [[package]]
@@ -270,10 +280,12 @@ dependencies = [
 name = "mcbe-world"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "mcbe-cubiomes",
  "mcbe-leveldb",
  "mcbe-nbt",
  "serde",
+ "serde_json",
  "thiserror 2.0.27",
 ]
 

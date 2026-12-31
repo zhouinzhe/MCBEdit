@@ -6,6 +6,7 @@ members = [
     "mcbe-nbt",
     "mcbe-world",
     "mcbe-render",
+    "mcbe-mesh",
     "mcbe-ffi",
 ]
 

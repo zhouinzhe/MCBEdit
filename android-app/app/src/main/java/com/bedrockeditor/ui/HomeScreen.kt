@@ -1,5 +1,6 @@
 package com.bedrockeditor.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -69,6 +71,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,8 +106,15 @@ fun HomeScreen(
     onImportFolder: () -> Unit,
     onExportMcworld: (SandboxWorldEntry) -> Unit,
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var pendingDelete by remember { mutableStateOf<PendingDeleteAction?>(null) }
+
+    BackHandler(enabled = pendingDelete != null || state.showStashSheet) {
+        when {
+            pendingDelete != null -> pendingDelete = null
+            state.showStashSheet -> vm.setShowStashSheet(false)
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -137,6 +147,17 @@ fun HomeScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { vm.setShowStashSheet(true) }) {
+                        BadgedBox(
+                            badge = {
+                                if (state.buildingStash.isNotEmpty()) {
+                                    Badge { Text(state.buildingStash.size.toString()) }
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Default.ViewInAr, contentDescription = "跨存档建筑搬家库")
+                        }
+                    }
                     FilledTonalIconButton(onClick = { vm.openSeedFinder(fromWorkbench = false) }) {
                         Icon(Icons.Default.Explore, contentDescription = "离线种子地图")
                     }
@@ -261,6 +282,17 @@ fun HomeScreen(
             onRefresh = { vm.refreshRootDiagnostics() },
             onAddPackage = { vm.addCustomPackage(it) },
             onRemovePackage = { vm.removeCustomPackage(it) },
+        )
+    }
+
+    if (state.showStashSheet) {
+        BuildingStashSheet(
+            clips = state.buildingStash,
+            hasOpenWorld = false,
+            onDismiss = { vm.setShowStashSheet(false) },
+            onPlaceOnMap = { clip -> vm.startPasteFromClip(clip) },
+            onPreview3d = { clip -> vm.openVoxelPreviewForClip(clip, fromPasteMode = false) },
+            onDelete = { clip -> vm.deleteStashClip(clip) },
         )
     }
 

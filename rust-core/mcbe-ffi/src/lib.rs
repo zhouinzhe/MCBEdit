@@ -2,15 +2,20 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
-use jni::objects::{JClass, JIntArray, JString};
+use jni::objects::{JByteArray, JClass, JIntArray, JString};
 use jni::sys::{jboolean, jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
+use mcbe_mesh::RenderTier;
 use mcbe_render::slime::is_slime_chunk;
 use mcbe_render::{
     lod_chunks_per_tile, RenderLayer, RenderOptions, TileRenderer, TILE_SIZE_PX,
 };
 use mcbe_world::catalog::{item_catalog, ENCHANTMENTS};
 use mcbe_world::inventory::PlayerProfileDto;
+use mcbe_world::transfer::{
+    capture_chunks_to_clip, load_clip_bundle, paste_clip_into_session, read_clip_meta,
+    update_clip_crop, CropBox, PasteOptions,
+};
 use mcbe_world::world_settings::WorldSettingsDto;
 use mcbe_world::{Dimension, WorldSession};
 
@@ -291,8 +296,9 @@ pub extern "system" fn Java_com_bedrockeditor_bridge_NativeWorldBridge_nativeRen
         };
         let mut px = arc
             .renderer
-            .render_tile_lod(
+            .render_tile_lod_with_overlay(
                 session.db(),
+                Some(session.pending_kv()),
                 session.chunk_index_for(dim),
                 biome_gen.as_deref(),
                 tile_x,
@@ -747,6 +753,208 @@ pub extern "system" fn Java_com_bedrockeditor_bridge_NativeWorldBridge_nativeFin
         Err(e) => {
             throw_runtime(&mut env, &e);
             std::ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_bedrockeditor_bridge_NativeWorldBridge_nativeCaptureChunksToClip(
+    mut env: JNIEnv,
+    _cls: JClass,
+    handle: jlong,
+    min_cx: jint,
+    max_cx: jint,
+    min_cz: jint,
+    max_cz: jint,
+    dim_id: jint,
+    clip_id: JString,
+    name: JString,
+    out_path: JString,
+    crop_json: JString,
+) -> jstring {
+    let res = (|| -> Result<String, String> {
+        let cid = get_jstring(&mut env, &clip_id)?;
+        let cname = get_jstring(&mut env, &name)?;
+        let path = get_jstring(&mut env, &out_path)?;
+        let cjson = get_jstring(&mut env, &crop_json)?;
+        let crop_opt: Option<CropBox> = if cjson.trim().is_empty() {
+            None
+        } else {
+            Some(serde_json::from_str(&cjson).map_err(|e| e.to_string())?)
+        };
+        let dim = Dimension::from_i32(dim_id).unwrap_or(Dimension::Overworld);
+        let arc = get_session(handle)?;
+        let guard = arc
+            .session
+            .read()
+            .map_err(|_| "session lock poisoned".to_string())?;
+        let meta = capture_chunks_to_clip(
+            &guard,
+            min_cx,
+            max_cx,
+            min_cz,
+            max_cz,
+            dim,
+            cid,
+            cname,
+            path,
+            crop_opt,
+        )
+        .map_err(|e| e.to_string())?;
+        serde_json::to_string(&meta).map_err(|e| e.to_string())
+    })();
+    match res {
+        Ok(json) => make_jstring(&mut env, &json),
+        Err(e) => {
+            throw_runtime(&mut env, &e);
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_bedrockeditor_bridge_NativeWorldBridge_nativeReadClipMeta(
+    mut env: JNIEnv,
+    _cls: JClass,
+    clip_path: JString,
+) -> jstring {
+    let res = (|| -> Result<String, String> {
+        let path = get_jstring(&mut env, &clip_path)?;
+        let meta = read_clip_meta(path).map_err(|e| e.to_string())?;
+        serde_json::to_string(&meta).map_err(|e| e.to_string())
+    })();
+    match res {
+        Ok(json) => make_jstring(&mut env, &json),
+        Err(e) => {
+            throw_runtime(&mut env, &e);
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_bedrockeditor_bridge_NativeWorldBridge_nativeUpdateClipCrop(
+    mut env: JNIEnv,
+    _cls: JClass,
+    clip_path: JString,
+    crop_json: JString,
+    new_name: JString,
+) -> jstring {
+    let res = (|| -> Result<String, String> {
+        let path = get_jstring(&mut env, &clip_path)?;
+        let cjson = get_jstring(&mut env, &crop_json)?;
+        let nname = get_jstring(&mut env, &new_name)?;
+        let crop: CropBox = serde_json::from_str(&cjson).map_err(|e| e.to_string())?;
+        let name_opt = if nname.trim().is_empty() {
+            None
+        } else {
+            Some(nname)
+        };
+        let meta = update_clip_crop(path, crop, name_opt).map_err(|e| e.to_string())?;
+        serde_json::to_string(&meta).map_err(|e| e.to_string())
+    })();
+    match res {
+        Ok(json) => make_jstring(&mut env, &json),
+        Err(e) => {
+            throw_runtime(&mut env, &e);
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_bedrockeditor_bridge_NativeWorldBridge_nativePasteClipIntoWorld(
+    mut env: JNIEnv,
+    _cls: JClass,
+    handle: jlong,
+    clip_path: JString,
+    options_json: JString,
+) -> jstring {
+    let res = (|| -> Result<String, String> {
+        let path = get_jstring(&mut env, &clip_path)?;
+        let ojson = get_jstring(&mut env, &options_json)?;
+        let opts: PasteOptions = serde_json::from_str(&ojson).map_err(|e| e.to_string())?;
+        let bundle = load_clip_bundle(path).map_err(|e| e.to_string())?;
+        let arc = get_session(handle)?;
+        let mut guard = arc
+            .session
+            .write()
+            .map_err(|_| "session lock poisoned".to_string())?;
+        let report = paste_clip_into_session(&mut guard, &bundle, &opts)
+            .map_err(|e| e.to_string())?;
+        arc.renderer.clear_cache();
+        serde_json::to_string(&report).map_err(|e| e.to_string())
+    })();
+    match res {
+        Ok(json) => make_jstring(&mut env, &json),
+        Err(e) => {
+            throw_runtime(&mut env, &e);
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_bedrockeditor_bridge_NativeWorldBridge_nativeBuildWorldMesh3d<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass,
+    handle: jlong,
+    min_cx: jint,
+    max_cx: jint,
+    min_cz: jint,
+    max_cz: jint,
+    dim_id: jint,
+    render_tier: jint,
+) -> JByteArray<'a> {
+    let dim = Dimension::from_i32(dim_id).unwrap_or(Dimension::Overworld);
+    let tier = RenderTier::from_i32(render_tier);
+    let res = get_session(handle).and_then(|arc| {
+        let guard = arc
+            .session
+            .read()
+            .map_err(|_| "session lock poisoned".to_string())?;
+        mcbe_mesh::build_world_region_mesh(&guard, min_cx, max_cx, min_cz, max_cz, dim, tier)
+            .map_err(|e| e.to_string())
+    });
+    match res {
+        Ok(bytes) => match env.byte_array_from_slice(&bytes) {
+            Ok(arr) => arr,
+            Err(e) => {
+                throw_runtime(&mut env, &format!("byte_array_from_slice failed: {e}"));
+                JByteArray::default()
+            }
+        },
+        Err(e) => {
+            throw_runtime(&mut env, &e);
+            JByteArray::default()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_bedrockeditor_bridge_NativeWorldBridge_nativeBuildClipMesh3d<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass,
+    clip_path: JString,
+    render_tier: jint,
+) -> JByteArray<'a> {
+    let tier = RenderTier::from_i32(render_tier);
+    let res = (|| -> Result<Vec<u8>, String> {
+        let path = get_jstring(&mut env, &clip_path)?;
+        let bundle = load_clip_bundle(path).map_err(|e| e.to_string())?;
+        mcbe_mesh::build_clip_mesh(&bundle, tier).map_err(|e| e.to_string())
+    })();
+    match res {
+        Ok(bytes) => match env.byte_array_from_slice(&bytes) {
+            Ok(arr) => arr,
+            Err(e) => {
+                throw_runtime(&mut env, &format!("byte_array_from_slice failed: {e}"));
+                JByteArray::default()
+            }
+        },
+        Err(e) => {
+            throw_runtime(&mut env, &e);
+            JByteArray::default()
         }
     }
 }

@@ -207,4 +207,96 @@ object NativeWorldBridge {
             maxResults = maxResults,
         )
     )
+
+    private external fun nativeCaptureChunksToClip(
+        handle: Long,
+        minCx: Int,
+        maxCx: Int,
+        minCz: Int,
+        maxCz: Int,
+        dimId: Int,
+        clipId: String,
+        name: String,
+        outPath: String,
+        cropJson: String,
+    ): String
+
+    private external fun nativeReadClipMeta(clipPath: String): String
+
+    private external fun nativeUpdateClipCrop(
+        clipPath: String,
+        cropJson: String,
+        newName: String,
+    ): String
+
+    private external fun nativePasteClipIntoWorld(
+        handle: Long,
+        clipPath: String,
+        optionsJson: String,
+    ): String
+
+    private external fun nativeBuildWorldMesh3d(
+        handle: Long,
+        minCx: Int,
+        maxCx: Int,
+        minCz: Int,
+        maxCz: Int,
+        dimId: Int,
+        renderTier: Int,
+    ): ByteArray
+
+    private external fun nativeBuildClipMesh3d(
+        clipPath: String,
+        renderTier: Int,
+    ): ByteArray
+
+    fun captureChunksToClip(
+        handle: Long,
+        minCx: Int,
+        maxCx: Int,
+        minCz: Int,
+        maxCz: Int,
+        dimId: Int,
+        clipId: String,
+        name: String,
+        outPath: String,
+        crop: CropBoxDto? = null,
+    ): ClipMeta = json.decodeFromString(
+        nativeCaptureChunksToClip(
+            handle = handle,
+            minCx = minCx,
+            maxCx = maxCx,
+            minCz = minCz,
+            maxCz = maxCz,
+            dimId = dimId,
+            clipId = clipId,
+            name = name,
+            outPath = outPath,
+            cropJson = crop?.let { json.encodeToString(it) } ?: "",
+        )
+    )
+
+    fun readClipMeta(clipPath: String): ClipMeta =
+        json.decodeFromString(nativeReadClipMeta(clipPath))
+
+    fun updateClipCrop(clipPath: String, crop: CropBoxDto, newName: String = ""): ClipMeta =
+        json.decodeFromString(nativeUpdateClipCrop(clipPath, json.encodeToString(crop), newName))
+
+    fun pasteClipIntoWorld(handle: Long, clipPath: String, options: PasteOptionsDto): PasteReport =
+        json.decodeFromString(nativePasteClipIntoWorld(handle, clipPath, json.encodeToString(options)))
+
+    fun buildWorldMesh3d(
+        handle: Long,
+        minCx: Int,
+        maxCx: Int,
+        minCz: Int,
+        maxCz: Int,
+        dimId: Int,
+        renderTier: Int,
+    ): ByteArray = nativeBuildWorldMesh3d(handle, minCx, maxCx, minCz, maxCz, dimId, renderTier)
+
+    fun buildClipMesh3d(
+        clipPath: String,
+        renderTier: Int,
+    ): ByteArray = nativeBuildClipMesh3d(clipPath, renderTier)
 }
